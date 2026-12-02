@@ -65,13 +65,12 @@ public static class CrashReports
         }
 
         var module = values[3];
-        var code = values[6].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? values[6]
-            : uint.TryParse(values[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? $"0x{number:x8}"
-            : values[6];
+        var code = ExceptionCode(values[6]);
         return new CrashReport
         {
             Kind = "Native crash",
             Version = values[1],
+            Uptime = values.Count > 8 && record.TimeCreated is { } crashed ? SecondsRunning(values[8], crashed) : 0,
             Exceptions =
             {
                 new CrashException
@@ -100,6 +99,41 @@ public static class CrashReports
             Exceptions = { new CrashException { Type = ".NET Runtime", Message = CrashReportScrubber.Scrub(description) } },
             SystemLog = CrashReportScrubber.Scrub(text),
         };
+    }
+
+    /// <summary>
+    /// The exception code as "0xc0000409". Windows writes it as hex without the "0x" ("c0000409"), or as a
+    /// plain number; eight hex digits or fewer, even all digits ("80000003"), are hex.
+    /// </summary>
+    private static string ExceptionCode(string text)
+    {
+        var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text[2..] : text;
+        return uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var code) ? $"0x{code:x8}"
+            : uint.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out code) ? $"0x{code:x8}"
+            : text;
+    }
+
+    /// <summary>
+    /// How long Lucent had run when it crashed, from the event's "Faulting process start time" (a Windows
+    /// file time, in hex), or 0 when that can't be read.
+    /// </summary>
+    private static double SecondsRunning(string startTime, DateTime crashed)
+    {
+        var hex = startTime.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? startTime[2..] : startTime;
+        if (!long.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var fileTime) || fileTime <= 0)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var seconds = (crashed.ToUniversalTime() - DateTime.FromFileTimeUtc(fileTime)).TotalSeconds;
+            return seconds is >= 0 and < 60 * 60 * 24 * 365 ? seconds : 0;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return 0;
+        }
     }
 
     /// <summary>The common exception codes, in words.</summary>

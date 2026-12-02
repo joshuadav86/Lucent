@@ -63,6 +63,7 @@ public partial class MainWindow
     {
         // A featured station saved before its stream changed plays at today's quality.
         station = FeaturedStations.Latest(station);
+        Lucent.Diagnostics.RecentSteps.Note("Playing a radio station");
         StopControllingRemote(pause: true);
         _tuning?.Cancel();
         var tuning = _tuning = new CancellationTokenSource();

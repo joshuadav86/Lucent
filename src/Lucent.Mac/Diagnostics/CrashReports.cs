@@ -121,12 +121,34 @@ public static class CrashReports
                 Version = ReadString(header.RootElement, "app_version") ?? string.Empty,
                 Exceptions = { crash },
                 SystemLog = CrashReportScrubber.Scrub(notes.ToString().Trim()),
+                Uptime = SecondsRunning(ReadString(root, "procLaunch"), ReadString(root, "captureTime")),
             };
         }
         catch (Exception)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// How long Lucent had run when it crashed, from the report's launch and capture times
+    /// ("2026-12-02 12:53:45.1234 -0600", both in the same time zone), or 0 when they can't be read.
+    /// </summary>
+    private static double SecondsRunning(string? launched, string? captured)
+    {
+        static DateTime? Parse(string? text) =>
+            text is { Length: >= 19 } && DateTime.TryParseExact(text[..19], "yyyy-MM-dd HH:mm:ss",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var time)
+                ? time
+                : null;
+
+        if (Parse(launched) is not { } start || Parse(captured) is not { } end)
+        {
+            return 0;
+        }
+
+        var seconds = (end - start).TotalSeconds;
+        return seconds is >= 0 and < 60 * 60 * 24 * 365 ? seconds : 0;
     }
 
     /// <summary>The crashed thread's calls, innermost first, named by symbol where macOS knew it.</summary>

@@ -2201,6 +2201,7 @@ public partial class MainWindow : Window
         // Playing Lucent's own music: the other app being controlled pauses, and the player is Lucent's again.
         StopControllingRemote(pause: true);
         LeaveRadio();
+        Lucent.Diagnostics.RecentSteps.Note($"Playing a {Lucent.Diagnostics.RecentSteps.KindOfFile(entry.Track.Path)}");
         try
         {
             NoteResumePoint(force: true);

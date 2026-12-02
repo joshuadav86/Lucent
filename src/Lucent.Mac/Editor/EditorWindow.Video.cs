@@ -37,6 +37,7 @@ public partial class EditorWindow
     /// <summary>Starts editing a video that's just been opened: shows its picture above the waveform.</summary>
     private void OpenVideo(VideoEdit video)
     {
+        Lucent.Diagnostics.RecentSteps.Note("Video editor: opening a video");
         _videoEdit = video;
         try
         {
