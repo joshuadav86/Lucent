@@ -59,6 +59,7 @@ public sealed class FullScreen
     public void Toggle()
     {
         IsOn = !IsOn;
+        Lucent.Diagnostics.RecentSteps.Note($"Full screen {(IsOn ? "on" : "off")}: {_window.GetType().Name}");
         if (IsOn)
         {
             // A panel of the single window is a window of its own while it's full screen.

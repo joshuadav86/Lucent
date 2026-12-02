@@ -89,6 +89,7 @@ public static class CrashReporter
 
         _host = host;
         _enabled = AppSettings.Load().SendCrashReports;
+        RecentSteps.Start();
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             if (e.ExceptionObject is Exception exception)
@@ -125,6 +126,7 @@ public static class CrashReporter
             var report = CrashReport.FromException(exception);
             report.Version = _host.Version;
             report.RecentErrors = CrashReportScrubber.Scrub(_host.RecentErrors(MaxRecentErrors));
+            report.RecentSteps = CrashReportScrubber.Scrub(RecentSteps.ThisRun);
             Save(report);
         }
         catch (Exception)
@@ -168,6 +170,9 @@ public static class CrashReporter
 
             crash.Version = string.IsNullOrEmpty(crash.Version) ? _host.Version : crash.Version;
             crash.RecentErrors = CrashReportScrubber.Scrub(_host.RecentErrors(MaxRecentErrors));
+            // The operating system saw it after .NET could do anything, so it happened in an earlier run; most
+            // likely the last one, whose steps end at about the time of the crash when it was.
+            crash.RecentSteps = CrashReportScrubber.Scrub(RecentSteps.LastRun);
             Save(crash);
             known.Add(crash.Time);
         }

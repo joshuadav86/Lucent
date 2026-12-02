@@ -27,6 +27,9 @@ public sealed class CrashReport
     /// <summary>The newest entries of errors.log.</summary>
     public string RecentErrors { get; set; } = string.Empty;
 
+    /// <summary>What Lucent was doing before it crashed (see <see cref="Lucent.Diagnostics.RecentSteps"/>).</summary>
+    public string RecentSteps { get; set; } = string.Empty;
+
     /// <summary>More from the operating system's own crash record, when there is one.</summary>
     public string SystemLog { get; set; } = string.Empty;
 
@@ -92,6 +95,11 @@ public sealed class CrashReport
         if (RecentErrors.Length > 0)
         {
             extra["recent_errors"] = RecentErrors;
+        }
+
+        if (RecentSteps.Length > 0)
+        {
+            extra["recent_steps"] = RecentSteps;
         }
 
         if (SystemLog.Length > 0)

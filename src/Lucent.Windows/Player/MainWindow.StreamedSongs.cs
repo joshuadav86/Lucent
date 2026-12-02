@@ -20,6 +20,7 @@ public partial class MainWindow
     /// </summary>
     private void PlayInSpotify(PlaylistEntry entry)
     {
+        Lucent.Diagnostics.RecentSteps.Note("Playing a song in Spotify");
         // Another app being controlled (Apple Music, say) pauses, as it does for a file.
         if (_remote is { Player: not SpotifyRemote })
         {
