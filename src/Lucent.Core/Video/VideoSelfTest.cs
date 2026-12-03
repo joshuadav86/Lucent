@@ -38,12 +38,21 @@ public static class VideoSelfTest
             return 0;
         }
 
+        // What libVLC says as it opens a sound output for a player, kept for the last check (on libVLC's threads).
+        var outputs = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        EventHandler<LogEventArgs> noteOutput = (_, e) =>
+        {
+            if (e.Message is { } message && message.Contains("using audio output module", StringComparison.Ordinal))
+            {
+                outputs.Enqueue(message);
+            }
+        };
         try
         {
             // GitHub's virtual Macs stall now and then for longer than a flash lasts, and libVLC drops pictures that
             // come too late, so a whole flash could go unseen. There, every picture is shown, late or not.
             VideoEngine.KeepLatePictures = virtualMachine;
-            VideoEngine.Get();
+            VideoEngine.Get().Log += noteOutput;
             log($"Video: libVLC {VideoEngine.Version} loaded{(virtualMachine ? ", showing every picture however late (a virtual machine)" : string.Empty)}.");
         }
         catch (Exception ex)
@@ -78,7 +87,37 @@ public static class VideoSelfTest
             }
         }
 
-        return problems;
+        VideoEngine.Get().Log -= noteOutput;
+        return problems + TestNoSoundOutput(log, outputs);
+    }
+
+    /// <summary>
+    /// libVLC must never have opened the computer's own sound output (see <see cref="VideoEngine"/>). It says which
+    /// output it opens for each player ("using audio output module"), and only the ones that send sound to Lucent
+    /// (amem), to a file (afile), or nowhere (adummy) may be among them.
+    /// </summary>
+    private static int TestNoSoundOutput(Action<string> log, IEnumerable<string> opened)
+    {
+        var all = opened.ToList();
+        if (all.Count == 0)
+        {
+            log("::warning::Video: libVLC didn't say which sound outputs it opened, so they weren't checked.");
+            return 0;
+        }
+
+        var own = all
+            .Select(message => message.Split('"') is { Length: >= 2 } parts ? parts[1] : message)
+            .Distinct()
+            .Where(name => name is not ("amem" or "afile" or "adummy"))
+            .ToList();
+        if (own.Count > 0)
+        {
+            log($"::error::Video: libVLC opened a sound output of its own ({string.Join(", ", own)}); all its sound should come to Lucent.");
+            return 1;
+        }
+
+        log($"Video: libVLC opened no sound output of its own ({all.Count} opened, each one Lucent's or silent).");
+        return 0;
     }
 
     private static int Test(Action<string> log, string path, bool virtualMachine)
