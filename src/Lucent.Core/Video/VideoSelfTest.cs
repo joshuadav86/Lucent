@@ -78,7 +78,37 @@ public static class VideoSelfTest
             }
         }
 
-        return problems;
+        return problems + TestNoSoundOutput(log);
+    }
+
+    /// <summary>
+    /// libVLC must never have opened the computer's own sound output (see <see cref="VideoEngine"/>): its plugins stay
+    /// loaded once used, so one of them among the app's loaded files means it was.
+    /// </summary>
+    private static int TestNoSoundOutput(Action<string> log)
+    {
+        string[] outputs = ["mmdevice_plugin", "wasapi_plugin", "directsound_plugin", "waveout_plugin", "auhal_plugin"];
+        try
+        {
+            using var process = Process.GetCurrentProcess();
+            var opened = process.Modules.Cast<ProcessModule>()
+                .Select(module => module.ModuleName ?? string.Empty)
+                .Where(name => outputs.Any(output => name.Contains(output, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+            if (opened.Count > 0)
+            {
+                log($"::error::Video: libVLC opened a sound output of its own ({string.Join(", ", opened)}); all its sound should come to Lucent.");
+                return 1;
+            }
+
+            log("Video: libVLC opened no sound output of its own.");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
+        {
+            log($"Video: the app's loaded files couldn't be listed ({ex.Message}), so libVLC's sound outputs weren't checked.");
+        }
+
+        return 0;
     }
 
     private static int Test(Action<string> log, string path, bool virtualMachine)

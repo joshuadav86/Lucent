@@ -64,6 +64,12 @@ public static class VideoEngine
             "--codec=avcodec,any",
             // Never Xlib, on the Linux machines this is tested on: frames go to Lucent, not a window.
             "--no-xlib",
+            // libVLC opens a sound output for every player the moment it's made, before Lucent takes its sound
+            // (VideoStream) or turns it off (the previews). Left to choose, that's the computer's own output
+            // (Windows' mmdevice, a Mac's auhal), which starts a thread that follows the device's volume: one more
+            // thing talking to the sound driver for no reason, and it has crashed Lucent inside
+            // libmmdevice_plugin.dll. The output that does nothing is opened instead.
+            "--aout=adummy",
         };
         if (keepLatePictures)
         {
