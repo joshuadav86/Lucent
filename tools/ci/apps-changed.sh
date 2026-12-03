@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reads changed file paths, one per line, and prints which apps they change: "windows mac", "windows",
-# "mac", or nothing when only the website or the specs in docs/specs changed. Anything it doesn't know is counted as both apps. The
+# "mac", or nothing when only the website, the specs in docs/specs, or the notes for Claude Code (CLAUDE.md, .claude/) changed. Anything it doesn't know is counted as both apps. The
 # visuals, shaders and starter song in content/ go into both apps, and so does the Windows app's Assets
 # folder (the Mac app takes its icon from there, see Lucent.Mac.csproj), so those count as both.
 #
@@ -28,7 +28,7 @@ while IFS= read -r file; do
     esac
   fi
   case "$file" in
-    site/* | .github/workflows/pages.yml | docs/specs/*) ;;
+    site/* | .github/workflows/pages.yml | docs/specs/* | .claude/* | CLAUDE.md) ;;
     src/Lucent.Mac/* | tools/mac/* | tools/build-lame-mac.sh | tools/build-pluginhost-mac.sh | tools/package-mac.sh) mac=1 ;;
     src/Lucent.Windows/Assets/* | src/WinampInspiredVisualizer/Assets/* | src/WinampInspiredVisualizer/Presets/* \
       | src/WinampInspiredVisualizer/Shaders/* | src/WinampInspiredVisualizer/StarterMusic/*) windows=1 mac=1 ;;
