@@ -83,5 +83,5 @@ public static class MenuTips
     public const string ResetLayout = "Put the windows back where Lucent first opens them.";
 
     /// <summary>Normal player size.</summary>
-    public const string NormalPlayerSize = "Shrink the player back to its usual size. Dragging any edge of the player makes it bigger.";
+    public const string NormalPlayerSize = "Shrink the player back to its usual size. Dragging any edge of the player, or the line under it in a single window, makes it bigger.";
 }

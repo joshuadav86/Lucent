@@ -73,8 +73,13 @@ public readonly record struct TileRect(double Left, double Top, double Width, do
 /// folds its response curve away and shortens its sliders), or 0 if it can't be made shorter. The layouts themselves
 /// always give it <paramref name="Height"/>; only <see cref="PanelDividers"/> folds it.
 /// </param>
+/// <param name="Stretches">
+/// For a window that sizes itself, true when its panel in the single window can be made wider than it is, its insides
+/// laid out across it (Lucent's own player and equalizer; a classic skin's are pictures, which can't): the line beside
+/// its column drags out, and back as far as its own width. The layouts themselves always give it <paramref name="Width"/>.
+/// </param>
 public sealed record TileWindow(string Key, TileKind Kind, double MinWidth, double MinHeight, double Width, double Height,
-    bool FixedSize = false, TileRect? LockedAt = null, double FoldsTo = 0);
+    bool FixedSize = false, TileRect? LockedAt = null, double FoldsTo = 0, bool Stretches = false);
 
 /// <summary>Where <see cref="FullScreenLayout.Arrange"/> put each window.</summary>
 public sealed class TileResult

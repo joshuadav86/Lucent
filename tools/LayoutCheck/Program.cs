@@ -33,12 +33,19 @@ using Lucent.Layout;
 //     body, at its smallest size or more (the player and equalizer at their own), none over another, and
 //     locks make no difference; and the window put round the open windows lands on the screen. Every
 //     divider between panels dragged as far as it goes either way (and all at once) keeps all of that true,
-//     stops where its room runs out, and never touches the player; the equalizer only folds, the line under it
-//     dragged up making it shorter (down to what it folds to, never taller than its own height) and the panels
-//     under it taller. Laid out again unfolded (as the windows go when single window ends), every panel's
-//     still placed as above, the equalizer at its own height, the panels filling the same space. With the
-//     library squeezed between the equalizer and the art (as on a laptop), the line under the equalizer folds
-//     it all the way, the library growing by as much.
+//     stops where its room runs out, and never makes the player narrower or any taller or shorter than it is;
+//     the equalizer only folds, the line under it dragged up making it shorter (down to what it folds to, never
+//     taller than its own height) and the panels under it taller. The line beside the player's column, with
+//     nothing on the column's other side to carry it between, makes the column wider (the player and equalizer
+//     stretching, the panels beside it giving way) and comes back no further than the player's own width; a
+//     classic skin's player and equalizer, which don't stretch, get no such line. Laid out again as windows (as
+//     they go when single window ends), every panel's still placed as above, the player and the equalizer at
+//     their own size, the panels filling the same space. With the library squeezed between the equalizer and the
+//     art (as on a laptop), the line under the equalizer folds it all the way, the library growing by as much.
+//     With the library under the player and the visuals, video and analyzer beside them filling a 4K screen
+//     (2026-12-07), the line beside the player's column drags out, and the player can be made bigger where it is
+//     (the line under it dragged down, SingleWindowLayout.RoomToGrow) as far as every panel still fits with the
+//     same ones under the player.
 //     The player and the equalizer then stretched sideways over any empty space beside them leave no empty block
 //     beside either, move nothing else, and with nothing beside the player it runs the whole width.
 // Prints each layout, and exits with 1 if anything's wrong.
@@ -46,6 +53,8 @@ var problems = new List<string>();
 var checkedCount = 0;
 var carriedLines = 0;
 var foldLines = 0;
+var widenLines = 0;
+var grownPlayers = 0;
 
 // Screens in pixels, and the taskbar (Windows) or menu bar and Dock (Mac) taken off their height.
 var windowsScreens = new (int Width, int Height)[] { (1366, 768), (1920, 1080), (1920, 1200), (2560, 1440), (2880, 1800), (3440, 1440), (3840, 2160) };
@@ -144,6 +153,8 @@ CheckSavedLayouts();
 CheckSingleWindow();
 CheckDividers();
 CheckFold();
+CheckWiden();
+CheckFirstStartLines();
 if (carriedLines == 0)
 {
     problems.Add("Single window dividers: no layout let the player's column be moved, between the library and the visuals.");
@@ -152,6 +163,16 @@ if (carriedLines == 0)
 if (foldLines == 0)
 {
     problems.Add("Single window dividers: no layout let the line under the equalizer be dragged up to fold it.");
+}
+
+if (widenLines == 0)
+{
+    problems.Add("Single window dividers: no layout let the line beside the player's column be dragged out to widen it.");
+}
+
+if (grownPlayers == 0)
+{
+    problems.Add("Single window: no layout had room for the player to be made bigger by the line under it.");
 }
 
 
@@ -587,9 +608,11 @@ static List<(string Name, List<TileWindow> Windows)> SingleWindowSets(double pla
 // The sets of open windows checked, with their smallest sizes and their usual sizes, as in the apps' window files.
 static List<(string Name, List<TileWindow> Windows)> Sets(double playerScale)
 {
-    var player = new TileWindow("Player", TileKind.Player, 520 * playerScale, 215 * playerScale, 520 * playerScale, 215 * playerScale, FixedSize: true);
+    // Lucent's own player and equalizer stretch sideways in the single window (a classic skin's don't).
+    var player = new TileWindow("Player", TileKind.Player, 520 * playerScale, 215 * playerScale, 520 * playerScale, 215 * playerScale, FixedSize: true,
+        Stretches: true);
     // The equalizer folds 144 shorter in the single window: its response curve (84) and 60 off its sliders (EqualizerWindow.MostFold).
-    var equalizer = new TileWindow("Equalizer", TileKind.Equalizer, 520, 392, 520, 392, FixedSize: true, FoldsTo: 392 - 144);
+    var equalizer = new TileWindow("Equalizer", TileKind.Equalizer, 520, 392, 520, 392, FixedSize: true, FoldsTo: 392 - 144, Stretches: true);
     var queue = new TileWindow("Queue", TileKind.Queue, 300, 160, 520, 320);
     var library = new TileWindow("Library", TileKind.Library, 280, 200, 380, 560);
     var visuals = new TileWindow("Visuals", TileKind.Visuals, 360, 240, 820, 560);
@@ -717,12 +740,35 @@ void CheckPanels(string name, double width, double height, IReadOnlyList<TileWin
     // body, at its smallest or more, none over another, and the ones that size themselves left alone.
     var lines = PanelDividers.Lines(result.Places, panels);
     carriedLines += lines.Count(line => line.Carries.Contains("Player"));
+    // A line beside a column with the player or the equalizer in it only makes the column wider: there's one only
+    // while they stretch (a classic skin's are pictures), and it's the only difference that makes.
+    bool Widens(DividerLine line) => !line.Across && line.Before.Concat(line.After).Any(key => panels.Single(panel => panel.Key == key).FixedSize);
+    widenLines += lines.Count(Widens);
+    var classicLines = PanelDividers.Lines(result.Places, panels.Select(panel => panel with { Stretches = false }).ToList());
+    if (classicLines.Any(Widens) || classicLines.Count != lines.Count(line => !Widens(line)) || classicLines.Any(classic => !lines.Any(classic.Is)))
+    {
+        problems.Add($"{name}: with a player and equalizer that don't stretch, the lines should be the same but for the ones that widen their column.");
+    }
+
     foreach (var line in lines)
     {
         var (least, most) = PanelDividers.Room(line, result.Places, panels);
         if (least > 0 || most < 0)
         {
             problems.Add($"{name}: the divider between {string.Join("+", line.Before)} and {string.Join("+", line.After)} has no room to stay where it is ({least:0} to {most:0}).");
+        }
+
+        if (Widens(line))
+        {
+            // A line that widens the player's column is only there when it can: it goes out as far as the panels beside
+            // the column can give (a grip that showed but didn't move, beside a column that stopped short of them, was no use).
+            var columnBefore = line.Before.Any(key => panels.Single(panel => panel.Key == key).FixedSize);
+            var spare = (columnBefore ? line.After : line.Before).Min(key => result.Places[key].Width - panels.Single(panel => panel.Key == key).MinWidth);
+            if (Math.Abs((columnBefore ? most : -least) - Math.Max(0, spare)) > 0.5 || Math.Abs(columnBefore ? least : most) > 0.5)
+            {
+                problems.Add($"{name}: the line that widens the column between {string.Join("+", line.Before)} and {string.Join("+", line.After)} " +
+                    $"should go out {Math.Max(0, spare):0} (what the panels beside it can give) and in no further than it is, but goes from {least:0} to {most:0}.");
+            }
         }
 
         foreach (var offset in new[] { -100000.0, 100000.0 })
@@ -733,7 +779,7 @@ void CheckPanels(string name, double width, double height, IReadOnlyList<TileWin
             };
             var moved = PanelDividers.Apply(result, panels, new[] { divider });
             var lineName = $"{name}, divider between {string.Join("+", line.Before)} and {string.Join("+", line.After)} moved {(offset < 0 ? "back" : "on")}";
-            CheckPlaced(lineName, body, moved, panels);
+            CheckPlaced(lineName, body, moved, panels, widened: Widens(line));
             CheckSameSpace(lineName, body, result, moved, panels);
             var expected = line.Position + line.CarriedWidth + (offset < 0 ? least : most);
             var after = moved.Places[line.After[0]];
@@ -750,8 +796,8 @@ void CheckPanels(string name, double width, double height, IReadOnlyList<TileWin
         Offset = index % 2 == 0 ? 37 : -53,
     }).ToList();
     var allMoved = PanelDividers.Apply(result, panels, all);
-    CheckPlaced($"{name}, every divider moved", body, allMoved, panels);
-    CheckUnfolded($"{name}, every divider moved", body, result, allMoved, panels, all);
+    CheckPlaced($"{name}, every divider moved", body, allMoved, panels, widened: lines.Any(Widens));
+    CheckAsWindows($"{name}, every divider moved", body, result, allMoved, panels, all);
 
     // The line under the equalizer (if it folds) dragged up as far as it goes, with every other line moved too.
     var folds = lines.Where(line => line.Across && line.Before.Any(key => panels.Single(panel => panel.Key == key).FixedSize)).ToList();
@@ -763,8 +809,91 @@ void CheckPanels(string name, double width, double height, IReadOnlyList<TileWin
             Across = divider.Across, Before = divider.Before, After = divider.After, Carried = divider.Carried, Offset = -100000,
         } : divider).ToList();
         var foldedLayout = PanelDividers.Apply(result, panels, folded);
-        CheckPlaced($"{name}, equalizer folded", body, foldedLayout, panels);
-        CheckUnfolded($"{name}, equalizer folded", body, result, foldedLayout, panels, folded);
+        CheckPlaced($"{name}, equalizer folded", body, foldedLayout, panels, widened: lines.Any(Widens));
+        CheckAsWindows($"{name}, equalizer folded", body, result, foldedLayout, panels, folded);
+    }
+
+    // Every line that widens a column dragged out as far as it goes, with every other line moved too.
+    if (lines.Any(Widens))
+    {
+        var widened = all.Select(divider => lines.Any(line => Widens(line) && line.Is(divider)) ? new PanelDivider
+        {
+            Across = divider.Across, Before = divider.Before, After = divider.After, Carried = divider.Carried,
+            Offset = divider.Before.Any(key => panels.Single(panel => panel.Key == key).FixedSize) ? 100000 : -100000,
+        } : divider).ToList();
+        var widenedLayout = PanelDividers.Apply(result, panels, widened);
+        CheckPlaced($"{name}, player's column widened", body, widenedLayout, panels, widened: true);
+        CheckAsWindows($"{name}, player's column widened", body, result, widenedLayout, panels, widened);
+    }
+
+    // The player made as big as it can be where it is (the line under it dragged down as far as it goes): every
+    // panel still placed, the same ones under the player, and no bigger than 2.5 times its usual size.
+    var swaps = new List<List<string>> { new() { "Queue", "Visuals" }, new() { "Artwork", "Library" } };
+    var playerNow = panels.First(panel => panel.Kind == TileKind.Player);
+    var mostGrown = 2.5 * 520 / playerNow.Width;
+    var grows = SingleWindowLayout.RoomToGrow(width, height, panels, style, swaps, mostGrown);
+    if (grows < 1 || grows > mostGrown + 0.0001)
+    {
+        problems.Add($"{name}: the player can grow {grows:0.###} times, which should be from 1 to {mostGrown:0.###}.");
+    }
+    else if (grows > 1.001)
+    {
+        grownPlayers++;
+        // As the apps lay it out once it's that size: its height measured again and rounded up.
+        var bigger = SingleWindowLayout.WithPlayerSized(panels, grows);
+        var grown = SingleWindowLayout.Arrange(width, height, bigger, style, swaps);
+        var grownName = $"{name}, player {grows:0.###} times bigger";
+        foreach (var panel in bigger.Where(panel => !grown.Places.ContainsKey(panel.Key)))
+        {
+            problems.Add($"{grownName}: {panel.Key} was left out.");
+        }
+
+        CheckPlaced(grownName, body, grown, bigger);
+        var (smallestWidth, smallestHeight) = SingleWindowLayout.Smallest(bigger, style);
+        if (smallestWidth > width + 0.5 || smallestHeight > height + 0.5)
+        {
+            problems.Add($"{grownName}: the window's smallest size would be {smallestWidth:0}x{smallestHeight:0}, bigger than its body, {width:0}x{height:0}.");
+        }
+
+        if (!SingleWindowLayout.Under(grown.Places, playerNow.Key).SequenceEqual(SingleWindowLayout.Under(result.Places, playerNow.Key)))
+        {
+            problems.Add($"{grownName}: the panels under the player changed from {string.Join("+", SingleWindowLayout.Under(result.Places, playerNow.Key))} " +
+                $"to {string.Join("+", SingleWindowLayout.Under(grown.Places, playerNow.Key))}.");
+        }
+    }
+
+    // Grown as far as the apps let it, which keeps room for the player's own title bar (34, as many times taller as the
+    // player is bigger): as windows, the taller player pushes what's under it down, and everything still ends inside
+    // where the single window was, no window under its smallest and none over another.
+    var sizeNow = playerNow.Width / 520;
+    var kept = SingleWindowLayout.RoomToGrow(width, height, panels, style, swaps, mostGrown, 34, sizeNow);
+    if (kept < 1 || kept > grows + 0.0001)
+    {
+        problems.Add($"{name}: keeping room for its title bar, the player can grow {kept:0.###} times, which should be from 1 to the {grows:0.###} it can without.");
+    }
+    else if (kept > 1.001)
+    {
+        var bigger = SingleWindowLayout.WithPlayerSized(panels, kept);
+        var windows = SingleWindowLayout.Arrange(width, height, bigger, style, swaps).Places.ToDictionary(entry => entry.Key, entry => entry.Value);
+        SingleWindowLayout.RoomForPlayer(windows, playerNow.Key, 34 * (sizeNow * kept - 1),
+            key => bigger.Single(panel => panel.Key == key) is { FixedSize: true } ? double.PositiveInfinity : bigger.Single(panel => panel.Key == key).MinHeight);
+        var asWindowsName = $"{name}, player {kept:0.###} times bigger, as windows";
+        foreach (var (key, place) in windows)
+        {
+            var panel = bigger.Single(candidate => candidate.Key == key);
+            if (place.Bottom > body.Bottom + 1 || !panel.FixedSize && place.Height < panel.MinHeight - 0.5)
+            {
+                problems.Add($"{asWindowsName}: {key} at {place} ends past the body {body} or is under its smallest height, {panel.MinHeight}.");
+            }
+
+            foreach (var (otherKey, other) in windows.Where(entry => string.CompareOrdinal(entry.Key, key) > 0))
+            {
+                if (place.Overlaps(other))
+                {
+                    problems.Add($"{asWindowsName}: {key} {place} is over {otherKey} {other}.");
+                }
+            }
+        }
     }
 }
 
@@ -781,18 +910,24 @@ void CheckSameSpace(string name, TileRect body, TileResult result, TileResult mo
     }
 }
 
-// Laid out again with the equalizer unfolded, as the windows go when single window ends: every panel placed as usual,
-// the equalizer at its own height, and the panels filling just the space they filled folded, so they still end flush.
-void CheckUnfolded(string name, TileRect body, TileResult result, TileResult moved, IReadOnlyList<TileWindow> panels, IReadOnlyList<PanelDivider> dividers)
+// Laid out again as windows, the way they go when single window ends, the equalizer unfolded and the player's column its
+// own width: every panel placed as usual, the player and the equalizer at their own size, and the panels filling just
+// the space they filled before, so they still end flush.
+void CheckAsWindows(string name, TileRect body, TileResult result, TileResult moved, IReadOnlyList<TileWindow> panels, IReadOnlyList<PanelDivider> dividers)
 {
-    var unfolded = PanelDividers.Unfolded(result, panels, dividers);
-    var unfoldedName = $"{name}, unfolded";
+    var unfolded = PanelDividers.AsWindows(result, panels, dividers);
+    var unfoldedName = $"{name}, as windows";
     CheckPlaced(unfoldedName, body, unfolded, panels);
     foreach (var panel in panels.Where(panel => panel.FixedSize && unfolded.Places.ContainsKey(panel.Key)))
     {
         if (Math.Abs(unfolded.Places[panel.Key].Height - panel.Height) > 1)
         {
             problems.Add($"{unfoldedName}: {panel.Key} is {unfolded.Places[panel.Key].Height:0} tall, not its own {panel.Height:0}.");
+        }
+
+        if (Math.Abs(unfolded.Places[panel.Key].Width - result.Places[panel.Key].Width) > 1)
+        {
+            problems.Add($"{unfoldedName}: {panel.Key} is {unfolded.Places[panel.Key].Width:0} wide, not the {result.Places[panel.Key].Width:0} the layout gave it.");
         }
     }
 
@@ -801,7 +936,7 @@ void CheckUnfolded(string name, TileRect body, TileResult result, TileResult mov
     if (!unfolded.Places.Keys.ToHashSet().SetEquals(moved.Places.Keys) || Math.Abs(Area(unfolded) - Area(moved)) > 2 * body.Width
         || Math.Abs(Lowest(unfolded) - Lowest(moved)) > 0.5)
     {
-        problems.Add($"{unfoldedName}: the panels fill {Area(unfolded):0} down to {Lowest(unfolded):0}, folded {Area(moved):0} down to {Lowest(moved):0}.");
+        problems.Add($"{unfoldedName}: the panels fill {Area(unfolded):0} down to {Lowest(unfolded):0}, in the single window {Area(moved):0} down to {Lowest(moved):0}.");
     }
 }
 
@@ -842,7 +977,7 @@ void CheckFold()
             $"{equalizer.FoldsTo:0} tall ({moved.Places["Equalizer"].Height:0}), and leave the art be.");
     }
 
-    var unfolded = PanelDividers.Unfolded(result, panels, dividers);
+    var unfolded = PanelDividers.AsWindows(result, panels, dividers);
     if (unfolded.Places.Any(entry => entry.Value != result.Places[entry.Key]))
     {
         problems.Add($"{name}: unfolded, the panels should be just where the layout put them.");
@@ -853,6 +988,176 @@ void CheckFold()
     if (PanelDividers.Apply(result, panels, dividers).Places.Any(entry => entry.Value != result.Places[entry.Key]))
     {
         problems.Add($"{name}: the line under the equalizer moved down past where the layout puts it.");
+    }
+}
+
+// The library under the player with the visuals, a video and the analyzer beside them, in a single window filling a
+// 4K screen at 175% (2026-12-07, Joshua's PC): the line between the player's column and the visuals wouldn't drag, nor
+// the line between the player and the library, as both touch the player. The first makes the column wider, the library
+// and the player with it and the visuals and video giving way, and comes back no further than the player's own width;
+// as windows again the column's the player's width. Turned round (player on the right), it drags the other way. A
+// classic skin's player doesn't stretch, so there's no such line. And the player can be made bigger where it is (the
+// line under it), up to 2.5 times with the screen to itself, but hardly at all in a body the library only just fits.
+void CheckWiden()
+{
+    checkedCount++;
+    var all = Sets(1.0).SelectMany(set => set.Windows).GroupBy(window => window.Key).ToDictionary(group => group.Key, group => group.First());
+    var panels = new List<TileWindow> { all["Player"], all["Library"], all["Visuals"], all["Video"], all["Analyzer"] };
+    var none = new List<List<string>>();
+    var (width, height) = (3840 / 1.75, 2160 / 1.75 - 48 - 34);
+    static string Named(IEnumerable<DividerLine> lines) => string.Join(", ", lines.Select(each => $"{string.Join("+", each.Before)}|{string.Join("+", each.After)}"));
+    foreach (var style in new[] { TileStyle.AsTheyAre, TileStyle.Mirrored })
+    {
+        var mirrored = style == TileStyle.Mirrored;
+        var name = $"single window filling a 4K screen, the library under the player, {style}";
+        var result = SingleWindowLayout.Arrange(width, height, panels, style, none);
+        if (!SingleWindowLayout.Under(result.Places, "Player").SequenceEqual(new[] { "Library" }))
+        {
+            problems.Add($"{name}: the library should be under the player: {string.Join(", ", result.Places.Select(entry => $"{entry.Key} {entry.Value}"))}");
+            continue;
+        }
+
+        var lines = PanelDividers.Lines(result.Places, panels);
+        var column = new[] { "Library", "Player" };
+        if (lines.FirstOrDefault(line => !line.Across && (mirrored ? line.After : line.Before).SequenceEqual(column)) is not { } line)
+        {
+            problems.Add($"{name}: there's no line to drag between the player's column and the visuals; lines: {Named(lines)}");
+            continue;
+        }
+
+        var beside = mirrored ? line.Before : line.After;
+        var (least, most) = PanelDividers.Room(line, result.Places, panels);
+        var room = beside.Min(key => result.Places[key].Width - panels.Single(panel => panel.Key == key).MinWidth);
+        var (expectedLeast, expectedMost) = mirrored ? (-room, 0.0) : (0.0, room);
+        if (Math.Abs(least - expectedLeast) > 0.5 || Math.Abs(most - expectedMost) > 0.5 || room < 300)
+        {
+            problems.Add($"{name}: the line beside the player's column should go from {expectedLeast:0} to {expectedMost:0}, but goes from {least:0} to {most:0}.");
+        }
+
+        var dividers = new List<PanelDivider>();
+        PanelDividers.Remember(dividers, line, mirrored ? -300 : 300);
+        var moved = PanelDividers.Apply(result, panels, dividers);
+        foreach (var (key, was) in result.Places)
+        {
+            var expected = column.Contains(key) ? was with { Left = mirrored ? was.Left - 300 : was.Left, Width = was.Width + 300 }
+                : beside.Contains(key) ? was with { Left = mirrored ? was.Left : was.Left + 300, Width = was.Width - 300 }
+                : was;
+            if (moved.Places[key] != expected)
+            {
+                problems.Add($"{name}: the column made 300 wider should put {key} at {expected}, not {moved.Places[key]} (from {was}).");
+            }
+        }
+
+        if (SingleWindowLayout.Stretched(moved, width, panels).Places.Any(entry => entry.Value != moved.Places[entry.Key]))
+        {
+            problems.Add($"{name}: the column made wider leaves the player nothing to stretch over, but it moved.");
+        }
+
+        if (PanelDividers.AsWindows(result, panels, dividers).Places.Any(entry => entry.Value != result.Places[entry.Key]))
+        {
+            problems.Add($"{name}: as windows, the panels should be just where the layout put them, the column the player's own width.");
+        }
+
+        // Dragged the other way past where it started, it stops there: the player's no narrower than its own width.
+        PanelDividers.Remember(dividers, line, mirrored ? 100000 : -100000);
+        if (PanelDividers.Apply(result, panels, dividers).Places.Any(entry => entry.Value != result.Places[entry.Key]))
+        {
+            problems.Add($"{name}: the line beside the player's column moved in past the player's own width.");
+        }
+
+        var classic = PanelDividers.Lines(result.Places, panels.Select(panel => panel with { Stretches = false }).ToList());
+        if (classic.Any(each => each.Before.Concat(each.After).Contains("Player")))
+        {
+            problems.Add($"{name}: a classic skin's player doesn't stretch, but there's a line beside it: {Named(classic)}");
+        }
+
+        var grows = SingleWindowLayout.RoomToGrow(width, height, panels, style, none, 2.5);
+        if (Math.Abs(grows - 2.5) > 0.0001)
+        {
+            problems.Add($"{name}: the player should have room to be 2.5 times its size, but can only grow {grows:0.###} times.");
+        }
+
+        // In a body the library only just fits under the player (5 to spare of its 200), the player can grow by that much
+        // less the point it keeps spare for rounding, and no more.
+        var tight = SingleWindowLayout.RoomToGrow(1400, 420, panels.Where(panel => panel.Kind != TileKind.Analyzer).ToList(), style, none, 2.5);
+        if (tight > 220.0 / 215 + 0.002 || tight < 218.0 / 215 - 0.002)
+        {
+            problems.Add($"{name}: in a body 420 tall, the player (215) over the library (200 at its smallest) should grow up to {219.0 / 215:0.###} times, not {tight:0.###}.");
+        }
+
+        // As windows with the player made 1.5 times bigger, its title bar is 17 taller than the single window's: the library
+        // under it moves down and gives up as much, so the column ends where it did and nothing else moves.
+        var windows = result.Places.ToDictionary(entry => entry.Key, entry => entry.Value);
+        SingleWindowLayout.RoomForPlayer(windows, "Player", 17, key => panels.Single(panel => panel.Key == key).MinHeight);
+        foreach (var (key, was) in result.Places)
+        {
+            var expected = key == "Player" ? was with { Height = was.Height + 17 }
+                : key == "Library" ? was with { Top = was.Top + 17, Height = was.Height - 17 }
+                : was;
+            if (windows[key] != expected)
+            {
+                problems.Add($"{name}: with the player's title bar 17 taller as a window, {key} should be at {expected}, not {windows[key]}.");
+            }
+        }
+    }
+}
+
+// The first-start layout (the player over the equalizer, the visuals beside them). In a window just as tall as the
+// player's column, the line beside the column drags out. In a taller one (full screen), the column stops short of the
+// visuals, so wider would only open more of the gap under the equalizer: there's no line, where once a grip showed
+// that didn't move. And as windows with the player made bigger, its taller title bar pushes the equalizer down (it
+// sizes itself, so the column ends lower), and the visuals, which ended level with it, run down to meet it.
+void CheckFirstStartLines()
+{
+    checkedCount++;
+    var all = Sets(1.0).SelectMany(set => set.Windows).GroupBy(window => window.Key).ToDictionary(group => group.Key, group => group.First());
+    var panels = new List<TileWindow> { all["Player"], all["Equalizer"], all["Visuals"] };
+    var none = new List<List<string>>();
+    var column = all["Player"].Height + all["Equalizer"].Height;
+    static bool Beside(DividerLine line) => !line.Across && line.Before.Concat(line.After).Contains("Player");
+    foreach (var style in new[] { TileStyle.AsTheyAre, TileStyle.Mirrored })
+    {
+        var level = SingleWindowLayout.Arrange(1340, column, panels, style, none);
+        if (PanelDividers.Lines(level.Places, panels).FirstOrDefault(Beside) is not { } line)
+        {
+            problems.Add($"first-start layout, {style}: in a window as tall as the player's column, there's no line beside it to drag.");
+        }
+        else
+        {
+            var (least, most) = PanelDividers.Room(line, level.Places, panels);
+            if (most - least < 100)
+            {
+                problems.Add($"first-start layout, {style}: the line beside the player's column should have room to move, but goes from {least:0} to {most:0}.");
+            }
+        }
+
+        foreach (var height in new[] { column + 40, 998, 1190 })
+        {
+            var tall = SingleWindowLayout.Arrange(1920, height, panels, style, none);
+            if (PanelDividers.Lines(tall.Places, panels).Any(Beside))
+            {
+                problems.Add($"first-start layout, {style}: in a window {height} tall, the player's column stops short of the visuals, but there's a line beside it to drag.");
+            }
+        }
+
+        // However far the column stops short of the window's bottom, where the visuals run on to: the visuals end where
+        // the column now does if that's lower, and are left alone if they already ended lower still.
+        for (var shortBy = 0; shortBy <= 21; shortBy++)
+        {
+            var layout = SingleWindowLayout.Arrange(1340, column + shortBy, panels, style, none);
+            var windows = layout.Places.ToDictionary(entry => entry.Key, entry => entry.Value);
+            SingleWindowLayout.RoomForPlayer(windows, "Player", 17, key => panels.Single(panel => panel.Key == key) is { FixedSize: true } ? double.PositiveInfinity : panels.Single(panel => panel.Key == key).MinHeight);
+            foreach (var (key, was) in layout.Places)
+            {
+                var expected = key == "Player" ? was with { Height = was.Height + 17 }
+                    : key == "Equalizer" ? was with { Top = was.Top + 17 }
+                    : was with { Height = was.Height + Math.Max(0, 17 - shortBy) };
+                if (windows[key] != expected)
+                {
+                    problems.Add($"first-start layout, {style}, the column {shortBy} short of the bottom: with the player's title bar 17 taller as a window, {key} should be at {expected}, not {windows[key]}.");
+                }
+            }
+        }
     }
 }
 
@@ -910,7 +1215,7 @@ void CheckStretched(string name, TileRect body, TileResult result, IReadOnlyList
     }
 }
 
-void CheckPlaced(string name, TileRect body, TileResult result, IReadOnlyList<TileWindow> panels)
+void CheckPlaced(string name, TileRect body, TileResult result, IReadOnlyList<TileWindow> panels, bool widened = false)
 {
     var placed = result.Places.ToList();
     foreach (var (key, place) in placed)
@@ -921,10 +1226,12 @@ void CheckPlaced(string name, TileRect body, TileResult result, IReadOnlyList<Ti
             problems.Add($"{name}: {key} at {place} is outside the window's body {body}.");
         }
 
-        // The player keeps its size; the equalizer its height (it can stretch across the player's column, as full screen),
-        // or anything down to what it folds to.
+        // The player keeps its size, but for a line beside its column dragged out (widened), which makes it wider and never
+        // narrower; the equalizer its height (it can stretch across the player's column, as full screen), or anything down
+        // to what it folds to.
         var shortest = panel.FoldsTo > 0 ? panel.FoldsTo : panel.Height;
-        if (panel.FixedSize && (place.Height > panel.Height + 1 || place.Height < shortest - 1 || panel.Kind == TileKind.Player && Math.Abs(place.Width - panel.Width) > 1))
+        if (panel.FixedSize && (place.Height > panel.Height + 1 || place.Height < shortest - 1
+            || panel.Kind == TileKind.Player && (place.Width < panel.Width - 1 || !(widened && panel.Stretches) && place.Width > panel.Width + 1)))
         {
             problems.Add($"{name}: {key} sizes itself, but was made {place.Width:0}x{place.Height:0}.");
         }

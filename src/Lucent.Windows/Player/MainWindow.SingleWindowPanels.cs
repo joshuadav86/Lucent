@@ -15,8 +15,13 @@ namespace Lucent;
 //     in Lucent.Core), down to their smallest; the player's column is carried along between the panels either
 //     side of it. Each line moved is kept (AppSettings.SingleWindowDividers) and moved again from wherever the
 //     layout puts it, so it stays moved as the window's resized. The line under the equalizer folds it
-//     (EqualizerWindow.Fold.cs) to give the panel under it room. Tidy layout (Shift+D) forgets the swaps and
+//     (EqualizerWindow.Fold.cs) to give the panel under it room. The line beside the player's column, with
+//     nothing on the column's other side, makes the column wider: the library or queue under the player grows
+//     and the player and equalizer lay their insides out across it. Tidy layout (Shift+D) forgets the swaps and
 //     the lines moved.
+//   - The line under the player makes the player itself bigger or smaller, as dragging its edge does when it's
+//     a window of its own: everything in it scales, from its usual size up to 2.5 times, as far as the other
+//     panels still fit. Its size is kept as the player's size is (AppSettings.PlayerScale; Ctrl+0 puts it back).
 public partial class MainWindow
 {
     /// <summary>A panel being dragged by its title bar, to swap with the panel it's dropped on.</summary>
@@ -48,6 +53,12 @@ public partial class MainWindow
     /// <summary>A line between panels being dragged.</summary>
     private sealed record DividerDrag(Border Grip, DividerLine Line, Point Start, double From, double Least, double Most);
 
+    /// <summary>
+    /// The line under the player being dragged: where the drag began, the player's size and its panel's height then, and
+    /// the least and most times that size it can be.
+    /// </summary>
+    private sealed record PlayerSizeDrag(Point Start, double Scale, double Height, double Least, double Most);
+
     /// <summary>How far a panel's dragged before it's a drag, not a click.</summary>
     private const double PanelDragStart = 6;
 
@@ -56,10 +67,26 @@ public partial class MainWindow
     private DividerDrag? _dividerDrag;
     private Border? _swapOutline;
 
+    /// <summary>The strip over the line under the player, which makes the player bigger or smaller.</summary>
+    private Border? _playerGrip;
+    private PlayerSizeDrag? _playerSizeDrag;
+
     /// <summary>The panels and where the layout put them (before any lines were moved) when they were last laid out.</summary>
     private List<TileWindow>? _laidOutTiles;
     private TileResult? _laidOutBase;
     private TileResult? _laidOut;
+
+    /// <summary>
+    /// Where the panels would be as windows of their own, when they were last laid out: the equalizer unfolded and the
+    /// player's column its own width (PanelDividers.AsWindows).
+    /// </summary>
+    private TileResult? _asWindows;
+
+    /// <summary>Where the panels are shown: laid out, the lines moved, and the player and equalizer stretched over any space beside them.</summary>
+    private TileResult? _shown;
+
+    /// <summary>How tall the player measured when the panels were last laid out, before it was rounded up.</summary>
+    private double _playerHeight;
 
     /// <summary>Hooks a new panel up to be dragged by its title bar.</summary>
     private void WatchPanelDrags(Border box)
@@ -76,9 +103,13 @@ public partial class MainWindow
         _dividerDrag = null;
         _swapOutline = null;
         _grips.Clear();
+        _playerGrip = null;
+        _playerSizeDrag = null;
         _laidOutTiles = null;
         _laidOutBase = null;
         _laidOut = null;
+        _asWindows = null;
+        _shown = null;
     }
 
     /// <summary>The layout with the lines moved by hand moved too, kept for dragging. The panels go where it says.</summary>
@@ -88,6 +119,7 @@ public partial class MainWindow
         _laidOutTiles = tiles;
         _laidOutBase = layout;
         _laidOut = moved;
+        _asWindows = PanelDividers.AsWindows(layout, tiles, _settings.SingleWindowDividers);
         if (_dividerDrag is null)
         {
             ShowGrips(moved, tiles);
@@ -97,29 +129,11 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// How far each panel's top and height change with the equalizer at its own height, not folded, as the windows go when
-    /// single window ends: the panels under it move down and give up just that much, so they still end where they did.
-    /// Only the panels that change, by name.
+    /// How far each panel's place changes as the windows go when single window ends (PanelDividers.WindowChanges): the
+    /// equalizer its own height, not folded, and the player's column its own width, not made wider.
     /// </summary>
-    private Dictionary<string, (double Top, double Height)> UnfoldedChanges()
-    {
-        var changes = new Dictionary<string, (double Top, double Height)>();
-        if (_laidOutBase is null || _laidOutTiles is null || _laidOut is null)
-        {
-            return changes;
-        }
-
-        var unfolded = PanelDividers.Unfolded(_laidOutBase, _laidOutTiles, _settings.SingleWindowDividers);
-        foreach (var (key, place) in _laidOut.Places)
-        {
-            if (unfolded.Places.TryGetValue(key, out var open) && (Math.Abs(open.Top - place.Top) > 0.1 || Math.Abs(open.Height - place.Height) > 0.1))
-            {
-                changes[key] = (open.Top - place.Top, open.Height - place.Height);
-            }
-        }
-
-        return changes;
-    }
+    private Dictionary<string, (double Left, double Top, double Width, double Height)> WindowChanges() =>
+        _asWindows is null || _laidOutTiles is null || _laidOut is null ? new() : PanelDividers.WindowChanges(_laidOut, _asWindows, _laidOutTiles);
 
     /// <summary>
     /// For the layout check: the line under the equalizer dragged up as far as <paramref name="by"/> (or as far as it goes),
@@ -148,6 +162,55 @@ public partial class MainWindow
         PanelDividers.Remember(_settings.SingleWindowDividers, line, offset);
         Retile();
         return (string.Join(" and ", line.After), offset);
+    }
+
+    /// <summary>
+    /// For the layout check: the line beside the player's column (between it and the panels beside it, the visuals) dragged
+    /// out as far as <paramref name="by"/> (or as far as it goes), as a drag leaves it, and the panels laid out again. Gives
+    /// back the panels in the column, the ones beside it that gave way, and how far the line moved (less than 0 when the
+    /// column's on the right), or null if there's no such line (the column's carried between panels either side instead).
+    /// </summary>
+    internal (IReadOnlyList<string> Column, IReadOnlyList<string> Beside, double Moved)? WidenPlayerColumn(double by)
+    {
+        if (_laidOutBase is null || _laidOutTiles is null)
+        {
+            return null;
+        }
+
+        static bool Beside(DividerLine line) => !line.Across && line.Carries.Count == 0 && (line.Before.Contains("Player") || line.After.Contains("Player"));
+        var others = _settings.SingleWindowDividers.Where(divider => !(!divider.Across && divider.Carried.Count == 0
+            && (divider.Before.Contains("Player") || divider.After.Contains("Player")))).ToList();
+        var without = PanelDividers.Apply(_laidOutBase, _laidOutTiles, others);
+        if (PanelDividers.Lines(without.Places, _laidOutTiles).FirstOrDefault(Beside) is not { } line)
+        {
+            return null;
+        }
+
+        var onLeft = line.Before.Contains("Player");
+        var (least, most) = PanelDividers.Room(line, without.Places, _laidOutTiles);
+        var offset = onLeft ? Math.Min(by, most) : Math.Max(-by, least);
+        _settings.SingleWindowDividers = others;
+        PanelDividers.Remember(_settings.SingleWindowDividers, line, offset);
+        Retile();
+        return (onLeft ? line.Before : line.After, onLeft ? line.After : line.Before, offset);
+    }
+
+    /// <summary>
+    /// For the layout check: the line under the player dragged down until the player is <paramref name="times"/> its size
+    /// (or as big as the panels leave room for), as a drag leaves it. Gives back the player's size before and after (1 is
+    /// its usual size), or null if there's no line there to drag.
+    /// </summary>
+    internal (double From, double To)? SizePlayerByLine(double times)
+    {
+        if (PlayerSizes() is not { } sizes)
+        {
+            return null;
+        }
+
+        var from = PlayerScale;
+        SizePlayerPanel(from * Math.Clamp(times, sizes.Least, sizes.Most));
+        _settings.Save();
+        return (from, PlayerScale);
     }
 
     /// <summary>For the layout check: the lines moved by hand forgotten, as Tidy layout does, and the panels laid out again.</summary>
@@ -389,7 +452,12 @@ public partial class MainWindow
         from = Math.Clamp(from, least, most);
         PanelDividers.Remember(_settings.SingleWindowDividers, line, from);
         _dividerDrag = new DividerDrag(grip, line, e.GetPosition(_paneArea), from, least, most);
-        grip.CaptureMouse();
+        if (!grip.CaptureMouse())
+        {
+            // Without the mouse, no release would ever end the drag.
+            _dividerDrag = null;
+        }
+
         e.Handled = true;
     }
 
@@ -438,5 +506,181 @@ public partial class MainWindow
         _settings.Save();
         // The grips again, for the lines where they are now.
         Retile();
+    }
+
+    // ---- The line under the player, which makes the player bigger or smaller ----
+
+    /// <summary>
+    /// How far the line under the player can take the player's size from what it is now, as times that size: down to its
+    /// usual size, and up to 2.5 times that or as big as the other panels leave room for (SingleWindowLayout.RoomToGrow).
+    /// With <paramref name="probe"/>, only whether it can grow at all (up to a hundredth), which is all showing the line
+    /// needs each time the panels are laid out. Null when there's no such line: a classic skin's player keeps its skin's
+    /// size, and with nothing under the player there's no line to drag.
+    /// </summary>
+    private (double Least, double Most)? PlayerSizes(bool probe = false)
+    {
+        if (IsClassic || _paneArea is not { ActualWidth: > 0, ActualHeight: > 0 } area || _laidOutTiles is null || _shown is null
+            || SingleWindowLayout.Under(_shown.Places, "Player").Count == 0)
+        {
+            return null;
+        }
+
+        var scale = PlayerScale;
+        var most = SingleWindowLayout.RoomToGrow(area.ActualWidth, area.ActualHeight, _laidOutTiles, _settings.SingleWindowStyle,
+            _settings.SingleWindowSwaps, Math.Min(LargestPlayerScale / scale, probe ? 1.01 : double.PositiveInfinity), HeaderHeight, scale, _playerHeight, keepsWindow: !probe);
+        return (1 / scale, most);
+    }
+
+    /// <summary>
+    /// A strip over the line under the player, where it can be dragged: down makes the player bigger, up smaller. Not shown
+    /// when it couldn't move either way (the player at its usual size with no room to grow), nor moved while it's dragged.
+    /// </summary>
+    private void ShowPlayerGrip()
+    {
+        if (_paneArea is null || _playerSizeDrag is not null)
+        {
+            return;
+        }
+
+        if (_shown is null || !_shown.Places.TryGetValue("Player", out var player) || PlayerSizes(probe: true) is not { } sizes
+            || sizes.Most < 1.005 && sizes.Least > 0.995)
+        {
+            if (_playerGrip is not null)
+            {
+                _playerGrip.Visibility = Visibility.Collapsed;
+            }
+
+            return;
+        }
+
+        if (_playerGrip is null)
+        {
+            var grip = new Border { Background = Brushes.Transparent, Opacity = 0.6, Cursor = Cursors.SizeNS };
+            Panel.SetZIndex(grip, 10);
+            grip.MouseEnter += (_, _) => grip.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            grip.MouseLeave += (_, _) =>
+            {
+                if (_playerSizeDrag is null)
+                {
+                    grip.Background = Brushes.Transparent;
+                }
+            };
+            grip.MouseLeftButtonDown += OnPlayerGripPressed;
+            grip.MouseMove += OnPlayerGripMoved;
+            grip.MouseLeftButtonUp += OnPlayerGripReleased;
+            grip.LostMouseCapture += (_, _) => EndPlayerSizeDrag();
+            _paneArea.Children.Add(grip);
+            _playerGrip = grip;
+        }
+
+        _playerGrip.Visibility = Visibility.Visible;
+        PlacePlayerGrip(player);
+    }
+
+    private void PlacePlayerGrip(TileRect player)
+    {
+        if (_playerGrip is null)
+        {
+            return;
+        }
+
+        Canvas.SetLeft(_playerGrip, player.Left);
+        Canvas.SetTop(_playerGrip, player.Bottom - PanelDividers.Grip / 2);
+        _playerGrip.Width = player.Width;
+        _playerGrip.Height = PanelDividers.Grip;
+    }
+
+    private void OnPlayerGripPressed(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Border grip || _paneArea is null || PlayerSizes() is not { } sizes
+            || _laidOutTiles?.FirstOrDefault(tile => tile.Kind == TileKind.Player) is not { Height: > 0 } player)
+        {
+            return;
+        }
+
+        _playerSizeDrag = new PlayerSizeDrag(e.GetPosition(_paneArea), PlayerScale, player.Height, sizes.Least, sizes.Most);
+        if (!grip.CaptureMouse())
+        {
+            // Without the mouse, no release would ever end the drag.
+            _playerSizeDrag = null;
+        }
+
+        e.Handled = true;
+    }
+
+    private void OnPlayerGripMoved(object sender, MouseEventArgs e)
+    {
+        if (_playerSizeDrag is not { } drag || _paneArea is null)
+        {
+            return;
+        }
+
+        // The player keeps its shape, so its height says how big it is.
+        var by = Math.Clamp((drag.Height + e.GetPosition(_paneArea).Y - drag.Start.Y) / drag.Height, drag.Least, drag.Most);
+        SizePlayerPanel(drag.Scale * by);
+    }
+
+    private void OnPlayerGripReleased(object sender, MouseButtonEventArgs e)
+    {
+        if (_playerSizeDrag is null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        _playerGrip?.ReleaseMouseCapture();
+        EndPlayerSizeDrag();
+    }
+
+    private void EndPlayerSizeDrag()
+    {
+        if (_playerSizeDrag is not { } drag)
+        {
+            return;
+        }
+
+        _playerSizeDrag = null;
+        if (_playerGrip is not null)
+        {
+            _playerGrip.Background = Brushes.Transparent;
+        }
+
+        _settings.Save();
+        // The grips again, for the lines where they are now.
+        Retile();
+        var scale = PlayerScale;
+        _scaleAtResizeEnd = scale;
+        if (Math.Abs(scale - drag.Scale) > 0.01 && PlayerIsEnlarged)
+        {
+            Toast.Show(PlayerRoot, $"Player at {Math.Round(scale * 100)}%. Press {NormalSizeGesture} for normal size.");
+        }
+    }
+
+    /// <summary>
+    /// Makes the player's panel <paramref name="scale"/> times the player's usual size, everything in it scaled, and lays
+    /// the panels out again round it at once. The line under it follows.
+    /// </summary>
+    private void SizePlayerPanel(double scale)
+    {
+        scale = Math.Clamp(scale, 1, LargestPlayerScale);
+        if (scale < 1.01)
+        {
+            // All but its usual size is its usual size, which nothing else would put it back to.
+            scale = 1;
+        }
+
+        if (!InSingleWindow || IsClassic || Math.Abs(scale - PlayerScale) < 0.0005)
+        {
+            return;
+        }
+
+        _settings.PlayerScale = scale;
+        ScalePlayer(scale);
+        PlayerRoot.Width = PlayerPaneWidth;
+        Retile();
+        if (_shown is not null && _shown.Places.TryGetValue("Player", out var player))
+        {
+            PlacePlayerGrip(player);
+        }
     }
 }
