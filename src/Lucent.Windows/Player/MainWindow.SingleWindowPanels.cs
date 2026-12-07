@@ -452,7 +452,12 @@ public partial class MainWindow
         from = Math.Clamp(from, least, most);
         PanelDividers.Remember(_settings.SingleWindowDividers, line, from);
         _dividerDrag = new DividerDrag(grip, line, e.GetPosition(_paneArea), from, least, most);
-        grip.CaptureMouse();
+        if (!grip.CaptureMouse())
+        {
+            // Without the mouse, no release would ever end the drag.
+            _dividerDrag = null;
+        }
+
         e.Handled = true;
     }
 
@@ -522,7 +527,7 @@ public partial class MainWindow
 
         var scale = PlayerScale;
         var most = SingleWindowLayout.RoomToGrow(area.ActualWidth, area.ActualHeight, _laidOutTiles, _settings.SingleWindowStyle,
-            _settings.SingleWindowSwaps, Math.Min(LargestPlayerScale / scale, probe ? 1.01 : double.PositiveInfinity), HeaderHeight, scale, _playerHeight);
+            _settings.SingleWindowSwaps, Math.Min(LargestPlayerScale / scale, probe ? 1.01 : double.PositiveInfinity), HeaderHeight, scale, _playerHeight, keepsWindow: !probe);
         return (1 / scale, most);
     }
 
@@ -594,7 +599,12 @@ public partial class MainWindow
         }
 
         _playerSizeDrag = new PlayerSizeDrag(e.GetPosition(_paneArea), PlayerScale, player.Height, sizes.Least, sizes.Most);
-        grip.CaptureMouse();
+        if (!grip.CaptureMouse())
+        {
+            // Without the mouse, no release would ever end the drag.
+            _playerSizeDrag = null;
+        }
+
         e.Handled = true;
     }
 

@@ -104,9 +104,9 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// The single window back from filling the screen after the player was made bigger there: the size it had before may
-    /// not fit the panels any more, so it grows to (as it does when a panel opens), and it's still wholly on its screen
-    /// with every panel that was shown still shown, inside it, and none over another.
+    /// The single window back from filling the screen after the player was made bigger there: the size it had before (as
+    /// small as it went) doesn't fit the panels any more, so it grows to (as it does when a panel opens), and it's still
+    /// wholly on its screen with every panel that was shown still shown, inside it, and none over another.
     /// </summary>
     private async Task<List<string>> CheckBackFromFillAsync(string label)
     {

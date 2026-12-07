@@ -539,6 +539,15 @@ internal static partial class LayoutCheck
         SingleWindow.Toggle?.Invoke();
         await Task.Delay(TimeSpan.FromSeconds(2));
         var styleWas = style is { } use ? main.UseSingleWindowStyle(use) : (TileStyle?)null;
+        if (playerLines)
+        {
+            // As small as the window goes before it fills the screen, so the size it goes back to no longer fits the
+            // panels once the player's bigger, and it has to grow.
+            main.Width = main.MinWidth;
+            main.Height = main.MinHeight;
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+
         main.ToggleLucentFullScreen();
         await Task.Delay(TimeSpan.FromSeconds(2));
         var frame = Placement.BoundsOf(main);

@@ -160,6 +160,11 @@ public partial class MainWindow
             await Task.Delay(TimeSpan.FromSeconds(1));
             EnterSingleWindow();
             await Task.Delay(TimeSpan.FromSeconds(3));
+            // As small as the window goes before it fills the screen, so the size it goes back to no longer fits the
+            // panels once the player's bigger, and it has to grow.
+            Width = MinWidth;
+            Height = MinHeight;
+            await Task.Delay(TimeSpan.FromSeconds(1));
             ToggleLucentFullScreen();
             await Task.Delay(TimeSpan.FromSeconds(2));
             lines.AddRange(await CheckPlayerLinesAsync(playerLines));

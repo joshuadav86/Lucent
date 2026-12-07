@@ -849,6 +849,12 @@ void CheckPanels(string name, double width, double height, IReadOnlyList<TileWin
         }
 
         CheckPlaced(grownName, body, grown, bigger);
+        var (smallestWidth, smallestHeight) = SingleWindowLayout.Smallest(bigger, style);
+        if (smallestWidth > width + 0.5 || smallestHeight > height + 0.5)
+        {
+            problems.Add($"{grownName}: the window's smallest size would be {smallestWidth:0}x{smallestHeight:0}, bigger than its body, {width:0}x{height:0}.");
+        }
+
         if (!SingleWindowLayout.Under(grown.Places, playerNow.Key).SequenceEqual(SingleWindowLayout.Under(result.Places, playerNow.Key)))
         {
             problems.Add($"{grownName}: the panels under the player changed from {string.Join("+", SingleWindowLayout.Under(result.Places, playerNow.Key))} " +
@@ -1134,16 +1140,22 @@ void CheckFirstStartLines()
             }
         }
 
-        var windows = level.Places.ToDictionary(entry => entry.Key, entry => entry.Value);
-        SingleWindowLayout.RoomForPlayer(windows, "Player", 17, key => panels.Single(panel => panel.Key == key) is { FixedSize: true } ? double.PositiveInfinity : panels.Single(panel => panel.Key == key).MinHeight);
-        foreach (var (key, was) in level.Places)
+        // However far the column stops short of the window's bottom, where the visuals run on to: the visuals end where
+        // the column now does if that's lower, and are left alone if they already ended lower still.
+        for (var shortBy = 0; shortBy <= 21; shortBy++)
         {
-            var expected = key == "Player" ? was with { Height = was.Height + 17 }
-                : key == "Equalizer" ? was with { Top = was.Top + 17 }
-                : was with { Height = was.Height + 17 };
-            if (windows[key] != expected)
+            var layout = SingleWindowLayout.Arrange(1340, column + shortBy, panels, style, none);
+            var windows = layout.Places.ToDictionary(entry => entry.Key, entry => entry.Value);
+            SingleWindowLayout.RoomForPlayer(windows, "Player", 17, key => panels.Single(panel => panel.Key == key) is { FixedSize: true } ? double.PositiveInfinity : panels.Single(panel => panel.Key == key).MinHeight);
+            foreach (var (key, was) in layout.Places)
             {
-                problems.Add($"first-start layout, {style}: with the player's title bar 17 taller as a window, {key} should be at {expected}, not {windows[key]}.");
+                var expected = key == "Player" ? was with { Height = was.Height + 17 }
+                    : key == "Equalizer" ? was with { Top = was.Top + 17 }
+                    : was with { Height = was.Height + Math.Max(0, 17 - shortBy) };
+                if (windows[key] != expected)
+                {
+                    problems.Add($"first-start layout, {style}, the column {shortBy} short of the bottom: with the player's title bar 17 taller as a window, {key} should be at {expected}, not {windows[key]}.");
+                }
             }
         }
     }

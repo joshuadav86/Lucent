@@ -100,9 +100,14 @@ public static class SingleWindowLayout
     /// title bar's height) and <paramref name="sizeNow"/> (how many times its usual size the player is now), it also
     /// has to fit with the room the player's own title bar takes once it's a window again, which is that many times
     /// taller (see <see cref="RoomForPlayer"/>), so the windows under it still have it to give when single window ends.
+    /// With <paramref name="keepsWindow"/>, the window's smallest size with the player that big (<see cref="Smallest"/>,
+    /// which rounds up) is still no bigger than the body, so making the player bigger never makes the window bigger
+    /// (filling a small screen, it would be pushed past the screen's edge). Asking only whether it can grow at all
+    /// (<paramref name="most"/> just over 1) can leave that out, as it takes a search of its own.
     /// </summary>
     public static double RoomToGrow(double width, double height, IReadOnlyList<TileWindow> panels, TileStyle style,
-        IReadOnlyList<List<string>> swaps, double most, double titleBar = 0, double sizeNow = 1, double playerHeight = 0)
+        IReadOnlyList<List<string>> swaps, double most, double titleBar = 0, double sizeNow = 1, double playerHeight = 0,
+        bool keepsWindow = true)
     {
         var player = panels.FirstOrDefault(panel => panel.Kind == TileKind.Player);
         var now = Arrange(width, height, panels, style, swaps);
@@ -136,7 +141,7 @@ public static class SingleWindowLayout
         // Up from its size now a twentieth at a time, to the first size that doesn't fit; then the gap between that and
         // the last that did is halved until it's a thousandth wide.
         var (low, high) = (1.0, most);
-        while (true)
+        while (low < most)
         {
             var next = Math.Min(most, low + 0.05);
             if (!Fits(next))
@@ -146,13 +151,9 @@ public static class SingleWindowLayout
             }
 
             low = next;
-            if (next >= most)
-            {
-                return most;
-            }
         }
 
-        while (high - low > 0.001)
+        while (low < most && high - low > 0.001)
         {
             var middle = (low + high) / 2;
             if (Fits(middle))
@@ -165,7 +166,33 @@ public static class SingleWindowLayout
             }
         }
 
-        return low;
+        bool KeepsWindow(double by)
+        {
+            var (smallestWidth, smallestHeight) = Smallest(WithPlayerSized(panels, by, playerHeight), style);
+            return smallestWidth <= width + 0.5 && smallestHeight <= height + 0.5;
+        }
+
+        if (!keepsWindow || low <= 1 || KeepsWindow(low))
+        {
+            return low;
+        }
+
+        // The window's smallest size comes out a few points over the body: back down to the biggest that keeps it inside.
+        var (kept, over) = (1.0, low);
+        for (var tries = 0; tries < 8; tries++)
+        {
+            var middle = (kept + over) / 2;
+            if (KeepsWindow(middle))
+            {
+                kept = middle;
+            }
+            else
+            {
+                over = middle;
+            }
+        }
+
+        return kept;
     }
 
     /// <summary>
@@ -174,7 +201,8 @@ public static class SingleWindowLayout
     /// the player's bottom edge, or on one that does, makes room: the ones on top move down by as much, and the lowest
     /// that can give up the height do (down to <paramref name="smallestHeight"/>, then the ones above them), so they
     /// still end where they did. What they can't give up (the equalizer sizes itself), they end lower by, and the windows
-    /// beside them that ended level with them run down to meet them, so the block still ends flush. Windows side by
+    /// beside them that then end higher (they ended level with them, or a little lower) run down to meet them, so the
+    /// block still ends flush. Windows side by
     /// side keep the edges they share: every edge at the same height moves by the same amount. Changes
     /// <paramref name="places"/>, the windows' places.
     /// </summary>
@@ -239,7 +267,9 @@ public static class SingleWindowLayout
         }
 
         // A window beside them that rests on one of them (a wide one under both the player and the visuals) runs down to
-        // meet it; one that ended level with them, with nothing under it, runs down as far as they now end.
+        // meet it. One along the bottom (nothing under it) that ended level with them or lower, but not as low as they
+        // end now (their column stopped a little short of it), runs down to where they end, so none of them hangs below it.
+        var (ended, ends) = (levels[^1], levels[^1] + moves[^1]);
         foreach (var (key, was) in were)
         {
             if (key.Equals(player) || under.Contains(key))
@@ -248,7 +278,7 @@ public static class SingleWindowLayout
             }
 
             var grow = under.Any(lower => RestsOn(were[lower], was)) ? moves[LevelOf(was.Bottom)]
-                : Math.Abs(was.Bottom - levels[^1]) < 2 && !were.Any(entry => !entry.Key.Equals(key) && RestsOn(entry.Value, was)) ? moves[^1]
+                : was.Bottom > ended - 2 && !were.Any(entry => !entry.Key.Equals(key) && RestsOn(entry.Value, was)) ? ends - was.Bottom
                 : 0;
             if (grow > 0.5)
             {
