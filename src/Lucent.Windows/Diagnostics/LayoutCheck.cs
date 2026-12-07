@@ -162,6 +162,7 @@ public partial class MainWindow
             await Task.Delay(TimeSpan.FromSeconds(3));
             // As small as the window goes before it fills the screen, so the size it goes back to no longer fits the
             // panels once the player's bigger, and it has to grow.
+            var sizeBefore = new Rect(Left, Top, ActualWidth, ActualHeight);
             Width = MinWidth;
             Height = MinHeight;
             await Task.Delay(TimeSpan.FromSeconds(1));
@@ -169,6 +170,10 @@ public partial class MainWindow
             await Task.Delay(TimeSpan.FromSeconds(2));
             lines.AddRange(await CheckPlayerLinesAsync(playerLines));
             lines.AddRange(await CheckBackFromFillAsync(playerLines));
+            // The size it had before it was made small, which is the size the single window opens at next time: the
+            // checks after this one go on from the window they'd have had without it.
+            (Left, Top, Width, Height) = (sizeBefore.Left, sizeBefore.Top, sizeBefore.Width, sizeBefore.Height);
+            await Task.Delay(TimeSpan.FromSeconds(1));
             ToggleLucentFullScreen();
             await Task.Delay(TimeSpan.FromSeconds(2));
             lines.AddRange(await CheckLeavingSingleWindowAsync(playerLines));

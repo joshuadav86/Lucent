@@ -539,6 +539,7 @@ internal static partial class LayoutCheck
         SingleWindow.Toggle?.Invoke();
         await Task.Delay(TimeSpan.FromSeconds(2));
         var styleWas = style is { } use ? main.UseSingleWindowStyle(use) : (TileStyle?)null;
+        var sizeBefore = Placement.BoundsOf(main);
         if (playerLines)
         {
             // As small as the window goes before it fills the screen, so the size it goes back to no longer fits the
@@ -569,6 +570,12 @@ internal static partial class LayoutCheck
             lines.AddRange(await CheckPlayerLinesAsync(main, label));
             // Back from filling the screen with the player bigger, the window still shows every panel; then it fills it again.
             lines.AddRange(await CheckBackFromFillAsync(main, label));
+            // The size it had before it was made small, which is the size the single window opens at next time: the
+            // checks after this one go on from the window they'd have had without it.
+            main.MoveTo(sizeBefore.X, sizeBefore.Y);
+            main.Width = sizeBefore.Width;
+            main.Height = sizeBefore.Height;
+            await Task.Delay(TimeSpan.FromSeconds(1));
             main.ToggleLucentFullScreen();
             await Task.Delay(TimeSpan.FromSeconds(2));
         }
