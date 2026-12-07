@@ -27,7 +27,7 @@ public partial class MainWindow
 
     private void SetUpLucentFullScreen()
     {
-        LucentFullScreen.IsOn = () => _settings.LucentFullScreen;
+        LucentFullScreen.IsOn = () => IsLucentFullScreen;
         LucentFullScreen.Toggle = ToggleLucentFullScreen;
         LucentFullScreen.Tidy = TidyLayout;
         LucentFullScreen.Reset = ResetLayout;
@@ -87,6 +87,12 @@ public partial class MainWindow
         e.Handled = true;
         Dispatcher.UIThread.Post(ToggleLucentFullScreen);
     }
+
+    /// <summary>
+    /// Whether Lucent's full screen now, as its menus tick it: as a single window, whether that window fills the
+    /// screen (what Shift+F11 does there); otherwise whether the windows are tiled across it.
+    /// </summary>
+    private bool IsLucentFullScreen => InSingleWindow ? _singleBeforeFill is not null : _settings.LucentFullScreen;
 
     public void ToggleLucentFullScreen()
     {

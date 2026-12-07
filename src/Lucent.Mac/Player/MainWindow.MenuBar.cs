@@ -205,7 +205,7 @@ public partial class MainWindow
             showAnalyzer.IsChecked = AnalyzerWindow.IsOpen;
             showVideo.IsChecked = VideoWindow.IsOpen;
             link.IsChecked = _settings.LinkWindows;
-            fullScreen.IsChecked = _settings.LucentFullScreen;
+            fullScreen.IsChecked = IsLucentFullScreen;
             single.IsChecked = InSingleWindow;
             normalSize.IsEnabled = PlayerIsEnlarged;
             FillLayoutsMenu(layouts);
