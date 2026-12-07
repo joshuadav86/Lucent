@@ -64,8 +64,8 @@ public static class LucentFullScreen
             menu.Items.Add(new Separator());
         }
 
-        var item = new MenuItem { Header = "Full screen Lucent", InputGestureText = Gesture, IsCheckable = true, Tag = Marker, ToolTip = MenuTips.FullScreenLucent };
-        item.IsChecked = IsOn?.Invoke() == true;
+        var item = new MenuItem { Header = "Full screen Lucent", InputGestureText = Gesture, IsCheckable = true, Tag = Marker };
+        Show(item);
         item.Click += (_, _) => Toggle?.Invoke();
         menu.Items.Add(item);
         menu.Items.Add(SingleWindow.Item());
@@ -94,7 +94,7 @@ public static class LucentFullScreen
             {
                 foreach (var shown in menu.Items.OfType<MenuItem>().Where(entry => entry.Tag == Marker))
                 {
-                    shown.IsChecked = IsOn?.Invoke() == true;
+                    Show(shown);
                 }
 
                 SingleWindow.Tick(menu.Items);
@@ -111,6 +111,14 @@ public static class LucentFullScreen
                 }
             };
         }
+    }
+
+    /// <summary>Ticks "Full screen Lucent" while it's on, and says choosing it again goes back.</summary>
+    private static void Show(MenuItem item)
+    {
+        var on = IsOn?.Invoke() == true;
+        item.IsChecked = on;
+        item.ToolTip = on ? MenuTips.LeaveFullScreenLucent : MenuTips.FullScreenLucent;
     }
 
     /// <summary>Opens a menu with "Full screen Lucent", "Tidy layout", "Layouts", "Reset to default layout" and "Close" at the mouse, for a right-click on a window's title bar. A window it doesn't lay out (a dialog, say) gets just "Close".</summary>

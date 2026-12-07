@@ -66,9 +66,8 @@ public static class LucentFullScreen
         var item = new MenuItem
         {
             Header = "Full screen Lucent", InputGesture = Gesture, ToggleType = MenuItemToggleType.CheckBox, Tag = Marker,
-            IsChecked = IsOn?.Invoke() == true,
         };
-        ToolTip.SetTip(item, MenuTips.FullScreenLucent);
+        Show(item);
         item.Click += (_, _) => Toggle?.Invoke();
         menu.Items.Add(item);
         menu.Items.Add(SingleWindow.Item());
@@ -86,7 +85,7 @@ public static class LucentFullScreen
             {
                 foreach (var shown in menu.Items.OfType<MenuItem>().Where(entry => entry.Tag == Marker))
                 {
-                    shown.IsChecked = IsOn?.Invoke() == true;
+                    Show(shown);
                 }
 
                 SingleWindow.Tick(menu.Items);
@@ -115,9 +114,9 @@ public static class LucentFullScreen
 
         var item = new MenuItem
         {
-            Header = "Full screen Lucent", InputGesture = Gesture, ToggleType = MenuItemToggleType.CheckBox, IsChecked = IsOn?.Invoke() == true,
+            Header = "Full screen Lucent", InputGesture = Gesture, ToggleType = MenuItemToggleType.CheckBox,
         };
-        ToolTip.SetTip(item, MenuTips.FullScreenLucent);
+        Show(item);
         item.Click += (_, _) => Toggle?.Invoke();
         menu.Items.Add(item);
         menu.Items.Add(SingleWindow.Item());
@@ -125,6 +124,14 @@ public static class LucentFullScreen
         menu.Items.Add(SavedLayoutsMenu.Item(window));
         menu.Items.Add(ResetItem());
         menu.Items.Add(CloseItem.For(window));
+    }
+
+    /// <summary>Ticks "Full screen Lucent" while it's on, and says choosing it again goes back.</summary>
+    private static void Show(MenuItem item)
+    {
+        var on = IsOn?.Invoke() == true;
+        item.IsChecked = on;
+        ToolTip.SetTip(item, on ? MenuTips.LeaveFullScreenLucent : MenuTips.FullScreenLucent);
     }
 
     /// <summary>"Tidy layout", which lays the windows out again in a balanced way.</summary>
