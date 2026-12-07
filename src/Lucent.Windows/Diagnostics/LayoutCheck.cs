@@ -19,9 +19,9 @@ namespace Lucent;
 /// (each window and panel staying where it was), and takes the single window full screen and back before and
 /// after. Then, with the queue closed, it drags the line under the equalizer up as far as it goes (the equalizer folds
 /// and the library under it grows; its insides fit its panel, through a skin change too) and switches single window off
-/// from there, the equalizer its own height again. With the equalizer closed too, the library right under the player,
-/// it drags the line beside the player's column out and the line under the player down (CheckPlayerLinesAsync) and
-/// switches single window off from there. Last, it lays the panels out "Player on the left, queue beside it"
+/// from there, the equalizer its own height again. With the equalizer and the artwork closed too, the library right under
+/// the player, it drags the line beside the player's column out and the line under the player down (CheckPlayerLinesAsync),
+/// takes the window back from filling the screen (CheckBackFromFillAsync), and switches single window off. Last, it lays the panels out "Player on the left, queue beside it"
 /// filling the screen and switches single window off from there. Then it picks a classic skin with every window out in a
 /// single window, which stays one with each panel in the skin (CheckClassicAsync). The Mac app checks the same in its own LayoutCheck.
 /// Last of all, the visuals and the analyzer go full screen and must cover the taskbar (CheckFullScreenCoversTaskbarAsync).
@@ -138,15 +138,23 @@ public partial class MainWindow
 
             ForgetMovedLines();
 
-            // With the equalizer closed too, the library's right under the player and the visuals beside them (2026-12-07):
-            // the line beside the player's column drags out, making the column wider, and the line under the player makes
-            // the player bigger (CheckPlayerLinesAsync); then single window off from there, the player's column its own
-            // width again, the windows beside it taking the room back, and the player the size it was made.
+            // With the equalizer and the artwork closed too, the library's right under the player and the visuals beside
+            // them (2026-12-07): the line beside the player's column drags out, making the column wider, and the line
+            // under the player makes the player bigger (CheckPlayerLinesAsync); back from filling the screen, the window
+            // still shows every panel (CheckBackFromFillAsync); then single window off while it fills the screen again,
+            // the player's column its own width, the windows beside it taking the room back, and the player the size
+            // it was made, with the library under it moved down to make room for its bigger title bar.
             const string playerLines = "with the lines beside and under the player dragged";
             var equalizerWasOpen = EqualizerWindow.Current is { IsVisible: true };
             if (equalizerWasOpen)
             {
                 ToggleEqualizer();
+            }
+
+            var artworkWasOpen = ArtworkWindow.IsOpen;
+            if (artworkWasOpen)
+            {
+                ToggleArtwork();
             }
 
             await Task.Delay(TimeSpan.FromSeconds(1));
@@ -155,10 +163,18 @@ public partial class MainWindow
             ToggleLucentFullScreen();
             await Task.Delay(TimeSpan.FromSeconds(2));
             lines.AddRange(await CheckPlayerLinesAsync(playerLines));
+            lines.AddRange(await CheckBackFromFillAsync(playerLines));
+            ToggleLucentFullScreen();
+            await Task.Delay(TimeSpan.FromSeconds(2));
             lines.AddRange(await CheckLeavingSingleWindowAsync(playerLines));
             ForgetMovedLines();
             NormalPlayerSize();
             await Task.Delay(TimeSpan.FromSeconds(1));
+            if (artworkWasOpen && !ArtworkWindow.IsOpen)
+            {
+                ToggleArtwork();
+            }
+
             if (equalizerWasOpen && EqualizerWindow.Current is not { IsVisible: true })
             {
                 OpenEqualizer();

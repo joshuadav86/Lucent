@@ -68,27 +68,41 @@ public static class SingleWindowLayout
     }
 
     /// <summary>
-    /// The panels as they'd be with the player <paramref name="by"/> times its size (the line under it dragged), and an
+    /// The panels as they'd be with the player <paramref name="by"/> times its size (the line under it dragged), as the
+    /// apps lay it out: as wide as that makes it, its height measured again and rounded up (from
+    /// <paramref name="height"/>, its height now before it was rounded up, or its panel's if that isn't known), and an
     /// equalizer that's laid out to the player's width as wide as it again.
     /// </summary>
-    public static List<TileWindow> WithPlayerSized(IReadOnlyList<TileWindow> panels, double by)
+    public static List<TileWindow> WithPlayerSized(IReadOnlyList<TileWindow> panels, double by, double height = 0)
     {
         var player = panels.FirstOrDefault(panel => panel.Kind == TileKind.Player);
+        if (player is null)
+        {
+            return panels.ToList();
+        }
+
+        var (wide, tall) = (player.Width * by, Math.Ceiling((height > 0 ? height : player.Height) * by - 0.0001));
         return panels.Select(panel => panel == player
-                ? panel with { MinWidth = panel.MinWidth * by, MinHeight = panel.MinHeight * by, Width = panel.Width * by, Height = panel.Height * by }
-            : player is not null && panel is { Kind: TileKind.Equalizer, FixedSize: true } && Math.Abs(panel.Width - player.Width) < 1
+                ? panel with { MinWidth = wide, MinHeight = tall, Width = wide, Height = tall }
+            : panel is { Kind: TileKind.Equalizer, FixedSize: true } && Math.Abs(panel.Width - player.Width) < 1
                 ? panel with { MinWidth = panel.MinWidth * by, Width = panel.Width * by }
             : panel).ToList();
     }
 
     /// <summary>
     /// How much bigger the player can be made in a body <paramref name="width"/> by <paramref name="height"/>, by the
-    /// line under it dragged down: the most times its size now, from 1 (no bigger) to <paramref name="most"/>, at which
-    /// every panel that's shown still fits and the same panels are still under the player in its column, so nothing
-    /// goes out of sight or jumps to another part of the window as it grows.
+    /// line under it dragged down: the most times its size now, from 1 (no bigger) to <paramref name="most"/>, up to
+    /// which every panel that's shown still fits and the same panels are still under the player in its column, so
+    /// nothing goes out of sight or jumps to another part of the window as it grows. It's tried a step at a time from
+    /// the size it is, as the layouts can come out differently from one size to the next. Each size has to fit as the
+    /// apps would lay it out (<see cref="WithPlayerSized"/>, with <paramref name="playerHeight"/>), and with a point
+    /// to spare, as measuring it again can come out a point over. With <paramref name="titleBar"/> (the single window's
+    /// title bar's height) and <paramref name="sizeNow"/> (how many times its usual size the player is now), it also
+    /// has to fit with the room the player's own title bar takes once it's a window again, which is that many times
+    /// taller (see <see cref="RoomForPlayer"/>), so the windows under it still have it to give when single window ends.
     /// </summary>
     public static double RoomToGrow(double width, double height, IReadOnlyList<TileWindow> panels, TileStyle style,
-        IReadOnlyList<List<string>> swaps, double most)
+        IReadOnlyList<List<string>> swaps, double most, double titleBar = 0, double sizeNow = 1, double playerHeight = 0)
     {
         var player = panels.FirstOrDefault(panel => panel.Kind == TileKind.Player);
         var now = Arrange(width, height, panels, style, swaps);
@@ -101,19 +115,43 @@ public static class SingleWindowLayout
         var body = new TileRect(0, 0, width, height);
         bool Fits(double by)
         {
-            // The layouts place the player at its own size however big it is, so it has to be inside the body too.
-            var grown = Arrange(width, height, WithPlayerSized(panels, by), style, swaps);
-            return !grown.LeftOut.Except(now.LeftOut).Any() && grown.Places.Values.All(place => place.IsInside(body))
-                && Under(grown.Places, player.Key).SequenceEqual(under);
+            var sized = WithPlayerSized(panels, by, playerHeight);
+            var own = Math.Max(0, titleBar * (sizeNow * by - 1));
+            foreach (var spare in own > 0 ? new[] { 0, 1, 1 + own } : new[] { 0.0, 1 })
+            {
+                var tried = spare == 0 ? sized : sized.Select(panel => panel.Kind == TileKind.Player
+                    ? panel with { MinHeight = panel.MinHeight + spare, Height = panel.Height + spare } : panel).ToList();
+                // The layouts place the player at its own size however big it is, so it has to be inside the body too.
+                var grown = Arrange(width, height, tried, style, swaps);
+                if (grown.LeftOut.Except(now.LeftOut).Any() || !grown.Places.Values.All(place => place.IsInside(body))
+                    || !Under(grown.Places, player.Key).SequenceEqual(under))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
-        if (Fits(most))
-        {
-            return most;
-        }
-
-        // Fits as it is and not at the most: halve the gap between until it's a thousandth wide.
+        // Up from its size now a twentieth at a time, to the first size that doesn't fit; then the gap between that and
+        // the last that did is halved until it's a thousandth wide.
         var (low, high) = (1.0, most);
+        while (true)
+        {
+            var next = Math.Min(most, low + 0.05);
+            if (!Fits(next))
+            {
+                high = next;
+                break;
+            }
+
+            low = next;
+            if (next >= most)
+            {
+                return most;
+            }
+        }
+
         while (high - low > 0.001)
         {
             var middle = (low + high) / 2;
@@ -128,6 +166,95 @@ public static class SingleWindowLayout
         }
 
         return low;
+    }
+
+    /// <summary>
+    /// As single window ends, the player's window is <paramref name="taller"/> than its panel was: its title bar is part
+    /// of it as a window and scales with it, where the single window's own title bar doesn't. Every window that rests on
+    /// the player's bottom edge, or on one that does, makes room: the ones on top move down by as much, and the lowest
+    /// that can give up the height do (down to <paramref name="smallestHeight"/>, then the ones above them), so they
+    /// still end where they did. What they can't give up (the equalizer sizes itself), they end lower by, and the windows
+    /// beside them that ended level with them run down to meet them, so the block still ends flush. Windows side by
+    /// side keep the edges they share: every edge at the same height moves by the same amount. Changes
+    /// <paramref name="places"/>, the windows' places.
+    /// </summary>
+    public static void RoomForPlayer<T>(IDictionary<T, TileRect> places, T player, double taller, Func<T, double> smallestHeight)
+        where T : notnull
+    {
+        if (taller < 0.5 || !places.TryGetValue(player, out var top))
+        {
+            return;
+        }
+
+        static bool RestsOn(TileRect lower, TileRect upper) => Math.Abs(lower.Top - upper.Bottom) < 2
+            && Math.Min(lower.Right, upper.Right) - Math.Max(lower.Left, upper.Left) > 2;
+        var were = places.ToDictionary(entry => entry.Key, entry => entry.Value);
+        var under = new List<T>();
+        var above = new List<TileRect> { top };
+        while (were.Where(entry => !entry.Key.Equals(player) && !under.Contains(entry.Key) && above.Any(upper => RestsOn(entry.Value, upper)))
+                   .Select(entry => entry.Key).ToList() is { Count: > 0 } next)
+        {
+            under.AddRange(next);
+            above.AddRange(next.Select(key => were[key]));
+        }
+
+        // The heights their edges are at, from the player's bottom down.
+        var levels = new List<double> { top.Bottom };
+        foreach (var edge in under.SelectMany(key => new[] { were[key].Top, were[key].Bottom }).Order())
+        {
+            if (edge - levels[^1] >= 2)
+            {
+                levels.Add(edge);
+            }
+        }
+
+        int LevelOf(double edge) => Enumerable.Range(0, levels.Count).MinBy(index => Math.Abs(levels[index] - edge));
+
+        // From the bottom up, the band between two levels gives up what every window across it can spare. How far each
+        // level then moves down: the player's bottom by all of it, each one under a band by that much less.
+        var spare = under.ToDictionary(key => key, key => Math.Max(0, were[key].Height - smallestHeight(key)));
+        var given = new double[levels.Count];
+        var left = taller;
+        for (var band = levels.Count - 1; band >= 1 && left > 0.01; band--)
+        {
+            var across = under.Where(key => were[key].Top < levels[band - 1] + 2 && were[key].Bottom > levels[band] - 2).ToList();
+            var give = Math.Min(left, Math.Min(levels[band] - levels[band - 1], across.Count == 0 ? double.PositiveInfinity : across.Min(key => spare[key])));
+            across.ForEach(key => spare[key] -= give);
+            given[band] = give;
+            left -= give;
+        }
+
+        var moves = new double[levels.Count];
+        moves[0] = taller;
+        for (var level = 1; level < levels.Count; level++)
+        {
+            moves[level] = moves[level - 1] - given[level];
+        }
+
+        places[player] = top with { Height = top.Height + taller };
+        foreach (var key in under)
+        {
+            var (down, end) = (moves[LevelOf(were[key].Top)], moves[LevelOf(were[key].Bottom)]);
+            places[key] = were[key] with { Top = were[key].Top + down, Height = were[key].Height + end - down };
+        }
+
+        // A window beside them that rests on one of them (a wide one under both the player and the visuals) runs down to
+        // meet it; one that ended level with them, with nothing under it, runs down as far as they now end.
+        foreach (var (key, was) in were)
+        {
+            if (key.Equals(player) || under.Contains(key))
+            {
+                continue;
+            }
+
+            var grow = under.Any(lower => RestsOn(were[lower], was)) ? moves[LevelOf(was.Bottom)]
+                : Math.Abs(was.Bottom - levels[^1]) < 2 && !were.Any(entry => !entry.Key.Equals(key) && RestsOn(entry.Value, was)) ? moves[^1]
+                : 0;
+            if (grow > 0.5)
+            {
+                places[key] = was with { Height = was.Height + grow };
+            }
+        }
     }
 
     /// <summary>The panels stacked under <paramref name="key"/> (the player) in its column, from the top down.</summary>

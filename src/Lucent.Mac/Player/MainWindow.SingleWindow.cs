@@ -77,6 +77,9 @@ public partial class MainWindow
     /// <summary>Where the single window was before it filled the screen (Shift+F11 or a double-click on its title bar), to go back to.</summary>
     private Rect? _singleBeforeFill;
 
+    /// <summary>How big the player was when the single window went to fill the screen.</summary>
+    private double? _scaleBeforeFill;
+
     /// <summary>
     /// Single window has just ended: the player shrinking back from the single window's size isn't a resize
     /// for the windows round it to follow, as they go back to their own places (see OnPlayerSizeChanged).
@@ -365,6 +368,19 @@ public partial class MainWindow
                 {
                     places[window] = new Rect(playerLeft + (under.X - stretchedLeft) * scale, under.Y, under.Width * scale, under.Height);
                 }
+            }
+        }
+
+        // As a window, the player's title bar is part of it and scales with it, where the single window's own doesn't:
+        // a player made bigger is that much taller than its panel, and the windows under it make room for it.
+        var taller = IsClassic ? 0 : HeaderHeight * (PlayerScale - 1);
+        if (taller > 0.5)
+        {
+            var tiles = places.ToDictionary(entry => entry.Key, entry => new TileRect(entry.Value.X, entry.Value.Y, entry.Value.Width, entry.Value.Height));
+            SingleWindowLayout.RoomForPlayer<Window>(tiles, this, taller, window => window is EqualizerWindow ? double.PositiveInfinity : Math.Max(window.MinHeight, 1));
+            foreach (var (window, tile) in tiles)
+            {
+                places[window] = new Rect(tile.Left, tile.Top, tile.Width, tile.Height);
             }
         }
 
@@ -794,7 +810,8 @@ public partial class MainWindow
     {
         // The player keeps its own size: its width at its scale, and as tall as that makes it.
         PlayerRoot.Measure(new Size(PlayerPaneWidth, double.PositiveInfinity));
-        var playerSize = new Size(PlayerPaneWidth, Math.Ceiling(PlayerRoot.DesiredSize.Height));
+        _playerHeight = PlayerRoot.DesiredSize.Height;
+        var playerSize = new Size(PlayerPaneWidth, Math.Ceiling(_playerHeight));
         var panels = new List<(Control, TileWindow)>
         {
             // Lucent's own player lays itself out across a wider panel (the line beside its column dragged out); a classic skin's is a picture.
@@ -807,11 +824,12 @@ public partial class MainWindow
             var name = WindowLocks.NameOf(pane.Window) ?? kind.ToString();
             if (kind == TileKind.Equalizer)
             {
-                // The equalizer sizes itself, as a window does to fit its sliders: to the player's width, even while
-                // it's stretched across with the player or their column's made wider (or the single window could never
-                // be made narrower again).
+                // The equalizer sizes itself, as a window does to fit its sliders: to the player's width as it is now,
+                // whatever its panel's is (stretched across with the player, their column made wider, or the player just
+                // made bigger or smaller by the line under it), or the single window could never be made narrower again.
+                // A classic skin's keeps its skin's size.
                 var size = new Size(
-                    _unstretched.ContainsKey(name) ? PlayerPaneWidth : double.IsNaN(pane.Window.Width) ? pane.Wanted.Width : pane.Window.Width,
+                    !IsClassic ? PlayerPaneWidth : double.IsNaN(pane.Window.Width) ? pane.Wanted.Width : pane.Window.Width,
                     double.IsNaN(pane.Window.Height) ? pane.Wanted.Height : pane.Window.Height);
                 // In the single window it can be folded shorter, by the line under it dragged up, to give the panel under it room.
                 // A classic skin's equalizer is a picture, which doesn't fold.
@@ -926,8 +944,14 @@ public partial class MainWindow
             if (_panes.Values.FirstOrDefault(pane => pane.Box == box) is { Window: EqualizerWindow equalizer })
             {
                 // The equalizer lays its sliders out across its panel, stretched or not; a new height lays the panels out again.
+                // Not at every step of a drag that changes its width (the line under the player, or the one beside their
+                // column): once the drag ends, as it does when the player's own edge is dragged.
                 var height = equalizer.Height;
-                equalizer.FitTo(place.Width);
+                if (_playerSizeDrag is null && _dividerDrag is null)
+                {
+                    equalizer.FitTo(place.Width);
+                }
+
                 // Folded by as much as the line under it was dragged up, its curve and sliders shorter to fit its panel.
                 equalizer.Fold(tile.Height - place.Height);
                 if (Math.Abs(equalizer.Height - height) > 0.5)
@@ -997,6 +1021,19 @@ public partial class MainWindow
         if (_singleBeforeFill is { } before)
         {
             _singleBeforeFill = null;
+            if (_scaleBeforeFill is { } scale && PlayerScale > scale + 0.005)
+            {
+                // The player was made bigger (by the line under it) while the window filled the screen: back where it
+                // was, the window's no smaller than the panels need now, stays on its screen, and grows if they still
+                // don't all fit, as it does when a panel opens.
+                var work = Placement.WorkArea(this);
+                var place = SingleWindowLayout.OnScreen(new TileRect(before.X, before.Y, Math.Max(before.Width, MinWidth), Math.Max(before.Height, MinHeight)),
+                    new TileRect(work.X, work.Y, work.Width, work.Height));
+                before = new Rect(place.Left, place.Top, place.Width, place.Height);
+                RetileSoon(grow: true);
+            }
+
+            _scaleBeforeFill = null;
             this.MoveTo(before.X, before.Y);
             Width = before.Width;
             Height = before.Height;
@@ -1004,6 +1041,7 @@ public partial class MainWindow
         }
 
         _singleBeforeFill = Placement.BoundsOf(this);
+        _scaleBeforeFill = PlayerScale;
         // Filling the screen, even narrowed to a classic skin's column.
         MaxWidth = double.PositiveInfinity;
         MaxHeight = double.PositiveInfinity;
@@ -1178,7 +1216,7 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// For the layout check: the library, artwork, visuals, and analyzer open with the player, and the equalizer and queue
+    /// For the layout check: the library, visuals, and analyzer open with the player, and the equalizer, artwork, and queue
     /// closed, so the library's right under the player. Gives back what puts the windows it closed or opened back as they were.
     /// </summary>
     internal Action OpenLibraryUnderPlayer()
@@ -1188,6 +1226,12 @@ public partial class MainWindow
         {
             ToggleEqualizer();
             undo.Insert(0, ToggleEqualizer);
+        }
+
+        if (ArtworkWindow.IsOpen)
+        {
+            ToggleArtwork();
+            undo.Insert(0, ToggleArtwork);
         }
 
         return () => undo.ForEach(action => action());

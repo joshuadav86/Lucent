@@ -23,7 +23,7 @@ namespace Lucent.Mac;
 /// it's on, and every skin again once it's off, the windows ending flush as one block each time they're apart, and
 /// switches it off while it fills the screen with every window out, laid out as it was and then "Player on the left,
 /// queue beside it", and then with the queue closed and the line under the equalizer dragged up, folding the equalizer,
-/// and with the equalizer closed too and the lines beside and under the player dragged (CheckPlayerLinesAsync).
+/// and with the equalizer and the artwork closed too and the lines beside and under the player dragged (CheckPlayerLinesAsync).
 /// </summary>
 internal static partial class LayoutCheck
 {
@@ -320,8 +320,8 @@ internal static partial class LayoutCheck
             // equalizer dragged up to make the library taller, folding the equalizer.
             lines.AddRange(await CheckLeavingFilledAsync(every, fold: true));
 
-            // And with the equalizer closed too, the library right under the player (2026-12-07): the line beside the
-            // player's column dragged out, making the column wider, and the line under the player down, making it bigger.
+            // And with the equalizer and the artwork closed too, the library right under the player (2026-12-07): the line
+            // beside the player's column dragged out, making the column wider, and the line under the player down, making it bigger.
             lines.AddRange(await CheckLeavingFilledAsync(every, playerLines: true));
         }
 
@@ -522,10 +522,11 @@ internal static partial class LayoutCheck
     /// With <paramref name="fold"/>, the queue's closed instead, so the library goes under the equalizer, and the line under
     /// the equalizer is dragged up as far as it goes (<see cref="CheckFoldAsync"/>): each window then goes where its panel
     /// was, the equalizer its own height again and the windows under it moved down to make room for it.
-    /// With <paramref name="playerLines"/>, the equalizer's closed too, so the library's right under the player, and the line
-    /// beside the player's column is dragged out and the line under the player down (<see cref="CheckPlayerLinesAsync"/>):
-    /// each window then goes where its panel was with the player's column its own width again, the windows beside it taking
-    /// the room back, and the player's window is the size the line made it.
+    /// With <paramref name="playerLines"/>, the equalizer and the artwork are closed too, so the library's right under the
+    /// player, and the line beside the player's column is dragged out and the line under the player down
+    /// (<see cref="CheckPlayerLinesAsync"/>), and the window goes back from filling the screen and fills it again
+    /// (<see cref="CheckBackFromFillAsync"/>): each window then goes where its panel was with the player's column its own
+    /// width again, the windows beside it taking the room back, and the player's window is the size the line made it.
     /// </summary>
     private static async Task<List<string>> CheckLeavingFilledAsync(MainWindow main, TileStyle? style = null, bool fold = false, bool playerLines = false)
     {
@@ -557,6 +558,10 @@ internal static partial class LayoutCheck
         if (playerLines)
         {
             lines.AddRange(await CheckPlayerLinesAsync(main, label));
+            // Back from filling the screen with the player bigger, the window still shows every panel; then it fills it again.
+            lines.AddRange(await CheckBackFromFillAsync(main, label));
+            main.ToggleLucentFullScreen();
+            await Task.Delay(TimeSpan.FromSeconds(2));
         }
 
         // Folded, the windows go where the panels would be with the equalizer unfolded, which is where the app puts them;
@@ -623,9 +628,16 @@ internal static partial class LayoutCheck
 
         if (playerLines)
         {
-            // A window again, the player's the size the line under it made it, at its own width.
+            // A window again, the player's the size the line under it made it, at its own width, just where its panel
+            // was with its title bar on top (which is bigger with it, so the library under it moved down to make room).
             var (wide, size) = (main.ActualWidth(), main.PlayerPanelWidth);
             lines.Add($"{(Math.Abs(wide - size) <= 4 ? "ok" : "MISMATCH")} {label}: the player is {wide:0} wide, its size makes it {size:0}");
+            if (placesForWindows.TryGetValue(main, out var meant))
+            {
+                var at = Placement.BoundsOf(main);
+                var there = Math.Abs(at.X - meant.X) <= 4 && Math.Abs(at.Y - meant.Y) <= 4 && Math.Abs(at.Width - meant.Width) <= 4 && Math.Abs(at.Height - meant.Height) <= 4;
+                lines.Add($"{(there ? "ok" : "MISMATCH")} {label}: the player is at {Describe(at)}, its panel with its title bar was at {Describe(meant)}");
+            }
             main.ForgetMovedLines();
             main.NormalPlayerSize();
             await Task.Delay(TimeSpan.FromSeconds(1));

@@ -138,11 +138,19 @@ public static class PanelDividers
 
             // Beside a column of panels that size themselves but stretch (the player's, with the library or queue under
             // it), with panels that can be resized on its other side: out makes the column wider, those giving way. Not
-            // a column that's carried between the panels either side of it, whose edges move it along instead.
+            // a column that's carried between the panels either side of it, whose edges move it along instead. Nor one
+            // that stops short of the panels beside it (just the player and equalizer, in a window taller than they
+            // are): wider, it would only open more of the gap under it, so the line couldn't move (see Room).
             foreach (var (position, before, after, start, end) in found)
             {
                 var widens = Moves(after) && Widens(before) ? before : Moves(before) && Widens(after) ? after : null;
-                if (widens is not null && !lines.Any(line => !line.Across && line.Carries.Any(widens.Contains)))
+                if (widens is null || lines.Any(line => !line.Across && line.Carries.Any(widens.Contains)))
+                {
+                    continue;
+                }
+
+                var (column, beside) = (widens.Select(key => rects[key]).ToList(), (widens == before ? after : before).Select(key => rects[key]).ToList());
+                if (column.Min(rect => rect.Top) <= beside.Min(rect => rect.Top) + Covered && column.Max(rect => rect.Bottom) >= beside.Max(rect => rect.Bottom) - Covered)
                 {
                     lines.Add(new DividerLine(false, position, start, end, before, after));
                 }
@@ -312,6 +320,38 @@ public static class PanelDividers
     /// </summary>
     public static TileResult AsWindows(TileResult layout, IReadOnlyList<TileWindow> panels, IReadOnlyList<PanelDivider> dividers) =>
         Apply(layout, panels.Select(panel => panel.FoldsTo > 0 || panel.Stretches ? panel with { FoldsTo = 0, Stretches = false } : panel).ToList(), dividers);
+
+    /// <summary>
+    /// How far each panel's place changes from the single window (<paramref name="laidOut"/>) to the windows they go to
+    /// when it ends (<paramref name="asWindows"/>, from <see cref="AsWindows"/>), by name, only the panels that change.
+    /// With the equalizer at its own height, not folded, the panels under it move down and give up just that much; with
+    /// the player's column its own width, not made wider, the panels under the player are that width too and the ones
+    /// beside the column take the room back. The panels that size themselves (the player and the equalizer) only change
+    /// in height here: the apps keep where they go at their own width apart, as they can be stretched over empty space too.
+    /// </summary>
+    public static Dictionary<string, (double Left, double Top, double Width, double Height)> WindowChanges(
+        TileResult laidOut, TileResult asWindows, IReadOnlyList<TileWindow> panels)
+    {
+        var changes = new Dictionary<string, (double Left, double Top, double Width, double Height)>();
+        var sizesItself = panels.Where(panel => panel.FixedSize).Select(panel => panel.Key).ToHashSet();
+        foreach (var (key, place) in laidOut.Places)
+        {
+            if (!asWindows.Places.TryGetValue(key, out var open))
+            {
+                continue;
+            }
+
+            var change = sizesItself.Contains(key)
+                ? (Left: 0.0, Top: open.Top - place.Top, Width: 0.0, Height: open.Height - place.Height)
+                : (Left: open.Left - place.Left, Top: open.Top - place.Top, Width: open.Width - place.Width, Height: open.Height - place.Height);
+            if (Math.Abs(change.Left) > 0.1 || Math.Abs(change.Top) > 0.1 || Math.Abs(change.Width) > 0.1 || Math.Abs(change.Height) > 0.1)
+            {
+                changes[key] = change;
+            }
+        }
+
+        return changes;
+    }
 
     /// <summary>Keeps a line moved by <paramref name="offset"/>, replacing what was kept for it, as the last moved.</summary>
     public static PanelDivider Remember(List<PanelDivider> dividers, DividerLine line, double offset)

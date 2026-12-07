@@ -86,6 +86,9 @@ public partial class MainWindow
     /// <summary>Where the panels are shown: laid out, the lines moved, and the player and equalizer stretched over any space beside them.</summary>
     private TileResult? _shown;
 
+    /// <summary>How tall the player measured when the panels were last laid out, before it was rounded up.</summary>
+    private double _playerHeight;
+
     /// <summary>Hooks a new panel up to be dragged by its title bar.</summary>
     private void WatchPanelDrags(Border box)
     {
@@ -127,40 +130,11 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// How far each panel's place changes as the windows go when single window ends, the player and the equalizer windows
-    /// that size themselves again. With the equalizer at its own height, not folded, the panels under it move down and give
-    /// up just that much, so they still end where they did. With the player's column its own width, not made wider, the
-    /// panels under the player are that width too and the ones beside the column take the room back, so they still meet it.
-    /// Only the panels that change, by name. The player and the equalizer themselves only change in height here: where
-    /// they go at their own width is kept apart (_unstretched), as they can be stretched over empty space too.
+    /// How far each panel's place changes as the windows go when single window ends (PanelDividers.WindowChanges): the
+    /// equalizer its own height, not folded, and the player's column its own width, not made wider.
     /// </summary>
-    private Dictionary<string, (double Left, double Top, double Width, double Height)> WindowChanges()
-    {
-        var changes = new Dictionary<string, (double Left, double Top, double Width, double Height)>();
-        if (_asWindows is null || _laidOutTiles is null || _laidOut is null)
-        {
-            return changes;
-        }
-
-        var sizesItself = _laidOutTiles.Where(tile => tile.FixedSize).Select(tile => tile.Key).ToHashSet();
-        foreach (var (key, place) in _laidOut.Places)
-        {
-            if (!_asWindows.Places.TryGetValue(key, out var open))
-            {
-                continue;
-            }
-
-            var change = sizesItself.Contains(key)
-                ? (Left: 0.0, Top: open.Top - place.Top, Width: 0.0, Height: open.Height - place.Height)
-                : (Left: open.Left - place.Left, Top: open.Top - place.Top, Width: open.Width - place.Width, Height: open.Height - place.Height);
-            if (Math.Abs(change.Left) > 0.1 || Math.Abs(change.Top) > 0.1 || Math.Abs(change.Width) > 0.1 || Math.Abs(change.Height) > 0.1)
-            {
-                changes[key] = change;
-            }
-        }
-
-        return changes;
-    }
+    private Dictionary<string, (double Left, double Top, double Width, double Height)> WindowChanges() =>
+        _asWindows is null || _laidOutTiles is null || _laidOut is null ? new() : PanelDividers.WindowChanges(_laidOut, _asWindows, _laidOutTiles);
 
     /// <summary>
     /// For the layout check: the line under the equalizer dragged up as far as <paramref name="by"/> (or as far as it goes),
@@ -537,10 +511,11 @@ public partial class MainWindow
     /// <summary>
     /// How far the line under the player can take the player's size from what it is now, as times that size: down to its
     /// usual size, and up to 2.5 times that or as big as the other panels leave room for (SingleWindowLayout.RoomToGrow).
-    /// Null when there's no such line: a classic skin's player keeps its skin's size, and with nothing under the player
-    /// there's no line to drag.
+    /// With <paramref name="probe"/>, only whether it can grow at all (up to a hundredth), which is all showing the line
+    /// needs each time the panels are laid out. Null when there's no such line: a classic skin's player keeps its skin's
+    /// size, and with nothing under the player there's no line to drag.
     /// </summary>
-    private (double Least, double Most)? PlayerSizes()
+    private (double Least, double Most)? PlayerSizes(bool probe = false)
     {
         if (IsClassic || _paneArea is not { Bounds: { Width: > 0, Height: > 0 } area } || _laidOutTiles is null || _shown is null
             || SingleWindowLayout.Under(_shown.Places, "Player").Count == 0)
@@ -550,7 +525,7 @@ public partial class MainWindow
 
         var scale = PlayerScale;
         var most = SingleWindowLayout.RoomToGrow(area.Width, area.Height, _laidOutTiles, _settings.SingleWindowStyle,
-            _settings.SingleWindowSwaps, LargestPlayerScale / scale);
+            _settings.SingleWindowSwaps, Math.Min(LargestPlayerScale / scale, probe ? 1.01 : double.PositiveInfinity), HeaderHeight, scale, _playerHeight);
         return (1 / scale, most);
     }
 
@@ -565,8 +540,8 @@ public partial class MainWindow
             return;
         }
 
-        if (_shown is null || !_shown.Places.TryGetValue("Player", out var player) || PlayerSizes() is not { } sizes
-            || sizes.Most - sizes.Least < 0.005)
+        if (_shown is null || !_shown.Places.TryGetValue("Player", out var player) || PlayerSizes(probe: true) is not { } sizes
+            || sizes.Most < 1.005 && sizes.Least > 0.995)
         {
             if (_playerGrip is not null)
             {
@@ -687,6 +662,12 @@ public partial class MainWindow
     private void SizePlayerPanel(double scale)
     {
         scale = Math.Clamp(scale, 1, LargestPlayerScale);
+        if (scale < 1.01)
+        {
+            // All but its usual size is its usual size, which nothing else would put it back to.
+            scale = 1;
+        }
+
         if (!InSingleWindow || IsClassic || Math.Abs(scale - PlayerScale) < 0.0005)
         {
             return;
