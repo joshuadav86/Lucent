@@ -22,7 +22,8 @@ namespace Lucent.Mac;
 /// switches single window on and off (CheckSingleWindowAsync), picking every skin and going full screen and back while
 /// it's on, and every skin again once it's off, the windows ending flush as one block each time they're apart, and
 /// switches it off while it fills the screen with every window out, laid out as it was and then "Player on the left,
-/// queue beside it", and then with the queue closed and the line under the equalizer dragged up, folding the equalizer.
+/// queue beside it", and then with the queue closed and the line under the equalizer dragged up, folding the equalizer,
+/// and with the equalizer closed too and the lines beside and under the player dragged (CheckPlayerLinesAsync).
 /// </summary>
 internal static partial class LayoutCheck
 {
@@ -318,6 +319,10 @@ internal static partial class LayoutCheck
             // And with the queue closed, the library squeezed between the equalizer and the art, and the line under the
             // equalizer dragged up to make the library taller, folding the equalizer.
             lines.AddRange(await CheckLeavingFilledAsync(every, fold: true));
+
+            // And with the equalizer closed too, the library right under the player (2026-12-07): the line beside the
+            // player's column dragged out, making the column wider, and the line under the player down, making it bigger.
+            lines.AddRange(await CheckLeavingFilledAsync(every, playerLines: true));
         }
 
         // Then with nothing beside the player (just the queue, with or without the equalizer): the player and the
@@ -517,14 +522,18 @@ internal static partial class LayoutCheck
     /// With <paramref name="fold"/>, the queue's closed instead, so the library goes under the equalizer, and the line under
     /// the equalizer is dragged up as far as it goes (<see cref="CheckFoldAsync"/>): each window then goes where its panel
     /// was, the equalizer its own height again and the windows under it moved down to make room for it.
+    /// With <paramref name="playerLines"/>, the equalizer's closed too, so the library's right under the player, and the line
+    /// beside the player's column is dragged out and the line under the player down (<see cref="CheckPlayerLinesAsync"/>):
+    /// each window then goes where its panel was with the player's column its own width again, the windows beside it taking
+    /// the room back, and the player's window is the size the line made it.
     /// </summary>
-    private static async Task<List<string>> CheckLeavingFilledAsync(MainWindow main, TileStyle? style = null, bool fold = false)
+    private static async Task<List<string>> CheckLeavingFilledAsync(MainWindow main, TileStyle? style = null, bool fold = false, bool playerLines = false)
     {
         var label = "single window off while full screen" + (style == TileStyle.QueueBeside ? ", player on the left, queue beside it" : string.Empty)
-            + (fold ? ", the equalizer folded" : string.Empty);
+            + (fold ? ", the equalizer folded" : string.Empty) + (playerLines ? ", the lines beside and under the player dragged" : string.Empty);
         Doing(label);
         var lines = new List<string>();
-        var closeAgain = fold ? main.OpenLibraryUnderEqualizer() : main.OpenEveryWindow();
+        var closeAgain = playerLines ? main.OpenLibraryUnderPlayer() : fold ? main.OpenLibraryUnderEqualizer() : main.OpenEveryWindow();
         await Task.Delay(TimeSpan.FromSeconds(2));
         SingleWindow.Toggle?.Invoke();
         await Task.Delay(TimeSpan.FromSeconds(2));
@@ -545,9 +554,15 @@ internal static partial class LayoutCheck
             lines.AddRange(await CheckFoldAsync(main, label));
         }
 
-        // Folded, the windows go where the panels would be with the equalizer unfolded, which is where the app puts them.
+        if (playerLines)
+        {
+            lines.AddRange(await CheckPlayerLinesAsync(main, label));
+        }
+
+        // Folded, the windows go where the panels would be with the equalizer unfolded, which is where the app puts them;
+        // and with the player's column made wider, where they'd be with it the player's own width.
         var placesForWindows = main.PlacesForWindows();
-        var panels = main.OwnedWindows.Select(window => (Window: window, Panel: fold && placesForWindows.TryGetValue(window, out var place) ? place : PanelOnScreen(main, window)))
+        var panels = main.OwnedWindows.Select(window => (Window: window, Panel: (fold || playerLines) && placesForWindows.TryGetValue(window, out var place) ? place : PanelOnScreen(main, window)))
             .Where(entry => entry.Panel is not null)
             .ToDictionary(entry => entry.Window, entry => entry.Panel!.Value);
         lines.Add($"{label}: the single window at {Describe(frame)} on a screen of {Describe(screen)}, panels: " +
@@ -604,6 +619,16 @@ internal static partial class LayoutCheck
             lines.Add($"{(Math.Abs(needs - height) <= 2 && Math.Abs(content - height) <= 2 ? "ok" : "MISMATCH")} {label}: the equalizer is " +
                 $"{height:0} tall, its sliders need {needs:0}, and its insides are {content:0}");
             main.ForgetMovedLines();
+        }
+
+        if (playerLines)
+        {
+            // A window again, the player's the size the line under it made it, at its own width.
+            var (wide, size) = (main.ActualWidth(), main.PlayerPanelWidth);
+            lines.Add($"{(Math.Abs(wide - size) <= 4 ? "ok" : "MISMATCH")} {label}: the player is {wide:0} wide, its size makes it {size:0}");
+            main.ForgetMovedLines();
+            main.NormalPlayerSize();
+            await Task.Delay(TimeSpan.FromSeconds(1));
         }
 
         closeAgain();

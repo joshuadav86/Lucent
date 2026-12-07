@@ -32,6 +32,9 @@ public sealed class PanelDivider
 /// and dragging either moves the column, the panels before it growing and the ones after it shrinking.
 /// The one exception is a panel that folds (<see cref="TileWindow.FoldsTo"/>, the equalizer): the line under it
 /// can be dragged up, folding it shorter so the panels under it grow, and back down to where the layout put it.
+/// And a column of them with panels on one side only (the player's column down the left of the window, the visuals
+/// beside it) can be made wider, when they stretch (<see cref="TileWindow.Stretches"/>): the line beside it drags
+/// out, every panel in the column growing with it, and back as far as their own width.
 /// </summary>
 public sealed record DividerLine(bool Across, double Position, double Start, double End, IReadOnlyList<string> Before,
     IReadOnlyList<string> After, IReadOnlyList<string>? Carried = null, double CarriedWidth = 0)
@@ -57,6 +60,9 @@ public sealed record DividerLine(bool Across, double Position, double Start, dou
 /// one whose panels aren't side by side any more (a panel closed, or two swapped) is just left alone.
 /// The line under the equalizer folds it (<see cref="TileWindow.FoldsTo"/>): with the equalizer's sliders
 /// above the library and the art under that, it's the only way to make the library taller.
+/// The line beside the player's column, when nothing's on its other side to carry it between, makes the column
+/// wider (<see cref="TileWindow.Stretches"/>): the library or queue under the player grows, and the player and the
+/// equalizer lay their insides out across the wider panel. It goes back no further than their own width.
 /// Shared by both apps; tools/LayoutCheck checks it.
 /// </summary>
 public static class PanelDividers
@@ -78,7 +84,10 @@ public static class PanelDividers
     {
         var fixedSize = panels.Where(panel => panel.FixedSize).Select(panel => panel.Key).ToHashSet();
         var folding = panels.Where(Folds).Select(panel => panel.Key).ToHashSet();
+        var stretching = panels.Where(panel => panel.FixedSize && panel.Stretches).Select(panel => panel.Key).ToHashSet();
         bool Moves(IEnumerable<string> keys) => !keys.Any(fixedSize.Contains);
+        // A side with panels that size themselves, every one of which can be made wider.
+        bool Widens(IReadOnlyCollection<string> keys) => keys.Any(fixedSize.Contains) && keys.All(key => !fixedSize.Contains(key) || stretching.Contains(key));
         static List<string> Sorted(IEnumerable<string> keys) => keys.Order(StringComparer.Ordinal).ToList();
         var lines = new List<DividerLine>();
         foreach (var across in new[] { false, true })
@@ -121,6 +130,23 @@ public static class PanelDividers
                     lines.Add(new DividerLine(across, position, start, end, before, after));
                 }
             }
+
+            if (across)
+            {
+                continue;
+            }
+
+            // Beside a column of panels that size themselves but stretch (the player's, with the library or queue under
+            // it), with panels that can be resized on its other side: out makes the column wider, those giving way. Not
+            // a column that's carried between the panels either side of it, whose edges move it along instead.
+            foreach (var (position, before, after, start, end) in found)
+            {
+                var widens = Moves(after) && Widens(before) ? before : Moves(before) && Widens(after) ? after : null;
+                if (widens is not null && !lines.Any(line => !line.Across && line.Carries.Any(widens.Contains)))
+                {
+                    lines.Add(new DividerLine(false, position, start, end, before, after));
+                }
+            }
         }
 
         return lines;
@@ -141,7 +167,9 @@ public static class PanelDividers
     /// <summary>
     /// How far the line can move back (a negative number, or 0) and on (0 or more), keeping every panel either side
     /// at least its smallest, and stopping at any other panel in the way. A panel that folds (the equalizer) goes no
-    /// shorter than it folds to, and no taller than its own height.
+    /// shorter than it folds to, and no taller than its own height. A panel that stretches (the player, in a column
+    /// made wider) goes no narrower than it is in <paramref name="places"/>: the line's room is always worked out
+    /// from where the layout put it (<see cref="Apply"/>), so that's the width the layout gave it.
     /// </summary>
     public static (double Least, double Most) Room(DividerLine line, IReadOnlyDictionary<string, TileRect> places, IReadOnlyList<TileWindow> panels)
     {
@@ -159,10 +187,10 @@ public static class PanelDividers
         var least = -line.Before.Min(Spare);
         var most = line.After.Min(Spare);
 
-        // A panel that sizes itself (folded) grows back no taller than its own height.
+        // A panel that sizes itself (folded) grows back no taller than its own height. One that stretches can be made wider.
         foreach (var key in line.Before)
         {
-            if (panels.FirstOrDefault(entry => entry.Key == key) is { FixedSize: true } panel)
+            if (panels.FirstOrDefault(entry => entry.Key == key) is { FixedSize: true } panel && (line.Across || !panel.Stretches))
             {
                 most = Math.Min(most, Math.Max(0, line.Across ? panel.Height - places[key].Height : panel.Width - places[key].Width));
             }
@@ -276,12 +304,14 @@ public static class PanelDividers
     }
 
     /// <summary>
-    /// The layout with the dividers moved by hand moved, as <see cref="Apply"/> does, but with every panel that folds
-    /// (the equalizer) at its own height: where the windows go when single window ends, the equalizer a window that
-    /// sizes itself again. The panels under it give that height back, so they still end where they did.
+    /// The layout with the dividers moved by hand moved, as <see cref="Apply"/> does, but with every panel that sizes
+    /// itself at its own size: where the windows go when single window ends, the player and the equalizer windows that
+    /// size themselves again. A folded equalizer is its own height, and the panels under it give that height back, so
+    /// they still end where they did; a column made wider is the player's own width, and the panels beside it take the
+    /// room back, so they still meet it.
     /// </summary>
-    public static TileResult Unfolded(TileResult layout, IReadOnlyList<TileWindow> panels, IReadOnlyList<PanelDivider> dividers) =>
-        Apply(layout, panels.Select(panel => panel.FoldsTo > 0 ? panel with { FoldsTo = 0 } : panel).ToList(), dividers);
+    public static TileResult AsWindows(TileResult layout, IReadOnlyList<TileWindow> panels, IReadOnlyList<PanelDivider> dividers) =>
+        Apply(layout, panels.Select(panel => panel.FoldsTo > 0 || panel.Stretches ? panel with { FoldsTo = 0, Stretches = false } : panel).ToList(), dividers);
 
     /// <summary>Keeps a line moved by <paramref name="offset"/>, replacing what was kept for it, as the last moved.</summary>
     public static PanelDivider Remember(List<PanelDivider> dividers, DividerLine line, double offset)

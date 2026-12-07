@@ -68,6 +68,93 @@ public static class SingleWindowLayout
     }
 
     /// <summary>
+    /// The panels as they'd be with the player <paramref name="by"/> times its size (the line under it dragged), and an
+    /// equalizer that's laid out to the player's width as wide as it again.
+    /// </summary>
+    public static List<TileWindow> WithPlayerSized(IReadOnlyList<TileWindow> panels, double by)
+    {
+        var player = panels.FirstOrDefault(panel => panel.Kind == TileKind.Player);
+        return panels.Select(panel => panel == player
+                ? panel with { MinWidth = panel.MinWidth * by, MinHeight = panel.MinHeight * by, Width = panel.Width * by, Height = panel.Height * by }
+            : player is not null && panel is { Kind: TileKind.Equalizer, FixedSize: true } && Math.Abs(panel.Width - player.Width) < 1
+                ? panel with { MinWidth = panel.MinWidth * by, Width = panel.Width * by }
+            : panel).ToList();
+    }
+
+    /// <summary>
+    /// How much bigger the player can be made in a body <paramref name="width"/> by <paramref name="height"/>, by the
+    /// line under it dragged down: the most times its size now, from 1 (no bigger) to <paramref name="most"/>, at which
+    /// every panel that's shown still fits and the same panels are still under the player in its column, so nothing
+    /// goes out of sight or jumps to another part of the window as it grows.
+    /// </summary>
+    public static double RoomToGrow(double width, double height, IReadOnlyList<TileWindow> panels, TileStyle style,
+        IReadOnlyList<List<string>> swaps, double most)
+    {
+        var player = panels.FirstOrDefault(panel => panel.Kind == TileKind.Player);
+        var now = Arrange(width, height, panels, style, swaps);
+        if (player is null || most <= 1 || !now.Places.ContainsKey(player.Key))
+        {
+            return 1;
+        }
+
+        var under = Under(now.Places, player.Key);
+        var body = new TileRect(0, 0, width, height);
+        bool Fits(double by)
+        {
+            // The layouts place the player at its own size however big it is, so it has to be inside the body too.
+            var grown = Arrange(width, height, WithPlayerSized(panels, by), style, swaps);
+            return !grown.LeftOut.Except(now.LeftOut).Any() && grown.Places.Values.All(place => place.IsInside(body))
+                && Under(grown.Places, player.Key).SequenceEqual(under);
+        }
+
+        if (Fits(most))
+        {
+            return most;
+        }
+
+        // Fits as it is and not at the most: halve the gap between until it's a thousandth wide.
+        var (low, high) = (1.0, most);
+        while (high - low > 0.001)
+        {
+            var middle = (low + high) / 2;
+            if (Fits(middle))
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        return low;
+    }
+
+    /// <summary>The panels stacked under <paramref name="key"/> (the player) in its column, from the top down.</summary>
+    public static List<string> Under(IReadOnlyDictionary<string, TileRect> places, string key)
+    {
+        var under = new List<string>();
+        if (!places.TryGetValue(key, out var top))
+        {
+            return under;
+        }
+
+        var bottom = top.Bottom;
+        while (true)
+        {
+            var next = places.Where(entry => entry.Key != key && !under.Contains(entry.Key) && Math.Abs(entry.Value.Top - bottom) < 1
+                && Math.Min(entry.Value.Right, top.Right) - Math.Max(entry.Value.Left, top.Left) > 1).Select(entry => entry.Key).FirstOrDefault();
+            if (next is null)
+            {
+                return under;
+            }
+
+            under.Add(next);
+            bottom = places[next].Bottom;
+        }
+    }
+
+    /// <summary>
     /// Tidy layout (Shift+D) in the single window: the next tidy layout that moves something, as
     /// <see cref="FullScreenLayout.Tidy"/> does across a screen.
     /// </summary>

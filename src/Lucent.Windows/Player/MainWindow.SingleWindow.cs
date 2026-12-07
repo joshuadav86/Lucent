@@ -81,8 +81,9 @@ public partial class MainWindow
     private bool InSingleWindow => _singleFrame is not null;
 
     /// <summary>
-    /// The player and the equalizer when they're stretched across the single window (nothing beside them), where
-    /// they'd be at their own width, by key: their windows go there when single window ends.
+    /// The player and the equalizer when they're stretched across the single window (nothing beside them) or their
+    /// column's been made wider (the line beside it dragged out), where they'd be at their own width, by key: their
+    /// windows go there when single window ends.
     /// </summary>
     private readonly Dictionary<string, TileRect> _unstretched = new();
 
@@ -317,7 +318,7 @@ public partial class MainWindow
         }
 
         var areaTop = Top + area.TranslatePoint(new Point(0, 0), this).Y;
-        var unfolded = UnfoldedChanges();
+        var changes = WindowChanges();
         foreach (var (window, pane) in _panes)
         {
             if (pane.Box.ActualWidth <= 0 || pane.Box.ActualHeight <= 0)
@@ -333,10 +334,11 @@ public partial class MainWindow
                 place = new Rect(place.Left + own.Left - Canvas.GetLeft(pane.Box), place.Top, own.Width, place.Height);
             }
 
-            if (KeyOf(pane) is { } name && unfolded.TryGetValue(name, out var change))
+            if (KeyOf(pane) is { } name && changes.TryGetValue(name, out var change))
             {
                 // The equalizer's its own height as a window, not folded: the windows under it move down and give up as much.
-                place = new Rect(place.Left, place.Top + change.Top, place.Width, Math.Max(1, place.Height + change.Height));
+                // The player's column is its own width, not made wider: the windows beside it take the room back.
+                place = new Rect(place.Left + change.Left, place.Top + change.Top, Math.Max(1, place.Width + change.Width), Math.Max(1, place.Height + change.Height));
             }
 
             if (window is not EqualizerWindow && Math.Abs(place.Top - areaTop) < 2)
@@ -713,7 +715,9 @@ public partial class MainWindow
         var playerSize = new Size(PlayerPaneWidth, Math.Ceiling(PlayerRoot.DesiredSize.Height));
         var panels = new List<(FrameworkElement, TileWindow)>
         {
-            (PlayerRoot, new TileWindow("Player", TileKind.Player, playerSize.Width, playerSize.Height, playerSize.Width, playerSize.Height, FixedSize: true)),
+            // Lucent's own player lays itself out across a wider panel (the line beside its column dragged out); a classic skin's is a picture.
+            (PlayerRoot, new TileWindow("Player", TileKind.Player, playerSize.Width, playerSize.Height, playerSize.Width, playerSize.Height, FixedSize: true,
+                Stretches: !IsClassic)),
         };
         foreach (var pane in _panes.Values)
         {
@@ -722,14 +726,15 @@ public partial class MainWindow
             if (kind == TileKind.Equalizer)
             {
                 // The equalizer sizes itself, as a window does to fit its sliders: to the player's width, even while
-                // it's stretched across with the player (or the single window could never be made narrower again).
+                // it's stretched across with the player or their column's made wider (or the single window could never
+                // be made narrower again).
                 var size = new Size(
                     _unstretched.ContainsKey(name) ? PlayerPaneWidth : double.IsNaN(pane.Window.Width) ? pane.Wanted.Width : pane.Window.Width,
                     double.IsNaN(pane.Window.Height) ? pane.Wanted.Height : pane.Window.Height);
                 // In the single window it can be folded shorter, by the line under it dragged up, to give the panel under it room.
                 // A classic skin's equalizer is a picture, which doesn't fold.
                 panels.Add((pane.Box, new TileWindow(name, kind, size.Width, size.Height, size.Width, size.Height, FixedSize: true,
-                    FoldsTo: IsClassic ? 0 : Math.Max(1, size.Height - EqualizerWindow.MostFold))));
+                    FoldsTo: IsClassic ? 0 : Math.Max(1, size.Height - EqualizerWindow.MostFold), Stretches: !IsClassic)));
             }
             else
             {
@@ -807,6 +812,8 @@ public partial class MainWindow
             return;
         }
 
+        _shown = layout;
+        ShowPlayerGrip();
         _unstretched.Clear();
         foreach (var (box, tile) in panels)
         {
@@ -829,10 +836,11 @@ public partial class MainWindow
                 PlayerRoot.Width = place.Width;
             }
 
-            if (arranged.Places.TryGetValue(tile.Key, out var own) && Math.Abs(own.Width - place.Width) > 0.5)
+            if (tile.FixedSize && arranged.Places.TryGetValue(tile.Key, out var moved) && _asWindows is not null
+                && _asWindows.Places.TryGetValue(tile.Key, out var own) && Math.Abs(own.Width - place.Width) > 0.5)
             {
-                // Stretched across: where it'd be at its own width, for its window to go to when single window ends.
-                _unstretched[tile.Key] = own;
+                // Stretched across, or its column made wider: where it'd be at its own width, for its window to go to when single window ends.
+                _unstretched[tile.Key] = moved with { Left = own.Left, Width = own.Width };
             }
 
             if (_panes.Values.FirstOrDefault(pane => pane.Box == box) is { Window: EqualizerWindow equalizer })
@@ -896,6 +904,9 @@ public partial class MainWindow
 
     /// <summary>For the layout check: where each panel is laid out in the window's body, by name.</summary>
     internal IReadOnlyDictionary<string, TileRect> LaidOutPanels => _laidOut?.Places ?? new Dictionary<string, TileRect>();
+
+    /// <summary>For the layout check: the window's body, which the panels are laid out in, its top left corner at 0, 0.</summary>
+    internal TileRect SingleWindowBody => new(0, 0, _paneArea?.ActualWidth ?? 0, _paneArea?.ActualHeight ?? 0);
 
     /// <summary>
     /// Shift+F11 or a double-click on the title bar while it's a single window: the window fills its screen, or

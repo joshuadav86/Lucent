@@ -17,7 +17,7 @@ Anything in `src/Lucent.Core/Layout/`, either app's `Windows/` folder, `Player/M
 3. Walk each path below through the changed code, on Windows and on the Mac, and ask what the change does to it:
    - separate windows: docking, snapping, link, locks, dragging an edge, remembered places;
    - player size: enlarged, back to normal, and with windows docked to it;
-   - single window: turning it on, turning it off, resizing, opening and closing a panel, dividers, the equalizer folding;
+   - single window: turning it on, turning it off, resizing, opening and closing a panel, dividers, the equalizer folding, the lines beside and under the player (wider column, bigger player);
    - Lucent full screen: on, off, and on then off from single window;
    - a window's own full screen (visuals, video, analyzer, editor);
    - tidy layout: every style, full screen and not;
