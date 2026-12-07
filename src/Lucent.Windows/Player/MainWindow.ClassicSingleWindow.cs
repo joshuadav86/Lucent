@@ -136,6 +136,7 @@ public partial class MainWindow
             var place = SingleWindowLayout.OnScreen(new TileRect(Left, Top, wide, ActualHeight),
                 new TileRect(screen.Left, screen.Top, screen.Width, screen.Height));
             Left = place.Left;
+            Top = place.Top;
             Width = place.Width;
             _classicWidthBack = place.Width;
             _ = ForgetClassicWidthBackSoon(place.Width);

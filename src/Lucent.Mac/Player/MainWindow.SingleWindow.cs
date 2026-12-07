@@ -331,7 +331,8 @@ public partial class MainWindow
         var changes = WindowChanges();
         foreach (var (window, pane) in _panes)
         {
-            if (pane.Box.Bounds.Width <= 0 || pane.Box.Bounds.Height <= 0)
+            // A panel out of sight has no place: its box keeps the bounds it last had, which is no longer where anything is.
+            if (!pane.Box.IsVisible || pane.Box.Bounds.Width <= 0 || pane.Box.Bounds.Height <= 0)
             {
                 continue;
             }
@@ -918,6 +919,12 @@ public partial class MainWindow
             var (width, height) = grow
                 ? SingleWindowLayout.Grown(body.Width, body.Height, tiles, style, (screen.Width, screen.Height - header))
                 : (Math.Max(body.Width, smallestWidth), Math.Max(body.Height, smallestHeight));
+            if (leaving && InClassicColumn)
+            {
+                // A classic skin's column stays the player's width, which the window is: only taller, for the panel out of sight.
+                (width, height) = SingleWindowLayout.ColumnGrown(body.Width, body.Height, tiles);
+            }
+
             if (width > body.Width + 0.5 || height > body.Height + 0.5)
             {
                 var place = SingleWindowLayout.OnScreen(new TileRect(Left, Top, width, height + header),
@@ -938,6 +945,14 @@ public partial class MainWindow
         }
 
         var laidOut = SingleWindowLayout.Arrange(body.Width, body.Height, tiles, style, _settings.SingleWindowSwaps);
+        if (leaving && laidOut.LeftOut.Count > 0)
+        {
+            // Not room for them all even grown (a screen too small for every panel): the panels stay as they are, and the
+            // windows go where they are, the one left out where it was last.
+            _grownToLeave = null;
+            return;
+        }
+
         // With nothing beside the player, it (and the equalizer under it) runs the whole width, so there's no empty block beside it.
         // A classic skin's are pictures that don't stretch: the window's as wide as they are instead (NarrowToClassicColumn).
         var arranged = WithDividers(laidOut, tiles);

@@ -703,6 +703,46 @@ void CheckSingleWindow()
         }
     }
 
+    // A classic skin's column (player, equalizer, playlist) in a single window too short for it, as single window ends:
+    // grown, it's no wider, every panel's in it one under the other at the column's width, and the playlist's no
+    // shorter than its skin's smallest, however little it had.
+    foreach (var zoom in new[] { 1.0, 2.0 })
+    {
+        foreach (var style in Enum.GetValues<TileStyle>())
+        {
+            foreach (var had in new[] { 0.0, 38, 116, 300 })
+            {
+                checkedCount++;
+                var wide = 275 * zoom;
+                var column = new List<TileWindow>
+                {
+                    new("Player", TileKind.Player, wide, 146 * zoom, wide, 146 * zoom, FixedSize: true),
+                    new("Equalizer", TileKind.Equalizer, wide, 116 * zoom, wide, 116 * zoom, FixedSize: true),
+                    new("Queue", TileKind.Queue, 0, 0, wide, had),
+                };
+                var name = $"classic column at {zoom:0}x, {style}, playlist {had:0} tall";
+                var (_, shortest) = SingleWindowLayout.Smallest(column, style);
+                var (width, height) = SingleWindowLayout.ColumnGrown(wide, shortest, column);
+                var grown = SingleWindowLayout.Arrange(width, height, column, style, new List<List<string>>());
+                if (Math.Abs(width - wide) > 0.5 || grown.LeftOut.Count > 0 || grown.Places.Count != 3)
+                {
+                    problems.Add($"{name}: grown to {width:0}x{height:0}, it should be {wide:0} wide with every panel in it; left out: {string.Join(", ", grown.LeftOut)}.");
+                    continue;
+                }
+
+                var (player, equalizer, queue) = (grown.Places["Player"], grown.Places["Equalizer"], grown.Places["Queue"]);
+                var stacked = grown.Places.Values.All(place => Math.Abs(place.Left) < 0.5 && Math.Abs(place.Width - wide) < 0.5)
+                    && Math.Abs(player.Top) < 0.5 && Math.Abs(equalizer.Top - player.Bottom) < 0.5 && Math.Abs(queue.Top - equalizer.Bottom) < 0.5
+                    && Math.Abs(queue.Bottom - height) < 0.5 && queue.Height >= 116 * zoom - 0.5;
+                if (!stacked)
+                {
+                    problems.Add($"{name}: grown to {width:0}x{height:0}, the panels should be one under the other at {wide:0} wide, the playlist {116 * zoom:0} tall or more: " +
+                        string.Join(", ", grown.Places.Select(entry => $"{entry.Key} {entry.Value.Left:0},{entry.Value.Top:0} {entry.Value.Width:0}x{entry.Value.Height:0}")));
+                }
+            }
+        }
+    }
+
     // The window put round the open windows: on the screen, whatever they were doing.
     foreach (var (areaName, area) in areas)
     {
