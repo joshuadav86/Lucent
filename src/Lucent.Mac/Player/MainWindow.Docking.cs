@@ -348,4 +348,23 @@ public partial class MainWindow
         SavePlacements();
         _movedByHand.Clear();
     }
+
+    /// <summary>
+    /// For the layout check: which of the visuals, the queue and the library would open next time if Lucent quit now,
+    /// with the places saved as quitting saves them.
+    /// </summary>
+    internal string WouldReopen()
+    {
+        SavePlacements();
+        return NamesOf(_settings.ShowVisuals, _settings.ShowQueue, _settings.ShowLibrary);
+    }
+
+    /// <summary>For the layout check: which of the visuals, the queue and the library are open now, named as <see cref="WouldReopen"/> names them.</summary>
+    internal string OpenNow() => NamesOf(_visuals.IsVisible, _queue.IsVisible, _libraryWindow.IsVisible);
+
+    private static string NamesOf(bool visuals, bool queue, bool library)
+    {
+        var names = new[] { (visuals, "visuals"), (queue, "queue"), (library, "library") }.Where(entry => entry.Item1).Select(entry => entry.Item2).ToList();
+        return names.Count == 0 ? "none" : string.Join(", ", names);
+    }
 }
