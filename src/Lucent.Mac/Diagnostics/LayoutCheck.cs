@@ -330,6 +330,9 @@ internal static partial class LayoutCheck
         if (main is MainWindow only)
         {
             lines.AddRange(await CheckStretchedAsync(only, equalizer: true));
+
+            // A single window too short for the equalizer, which waits out of sight: as windows again it has a place too.
+            lines.AddRange(await CheckOutOfSightAsync(only));
             lines.AddRange(await CheckStretchedAsync(only, equalizer: false));
 
             // A classic skin picked in the single window, which stays one (2026-11-14), and Lucent's own player back.
@@ -379,7 +382,16 @@ internal static partial class LayoutCheck
         lines.AddRange(ClassicPanelLines(main, $"{label}, switched on with it", count));
 
         // Just the player, equalizer and playlist: a column as wide as the player, nothing empty beside it, narrowed from
-        // the right (the player stays where it is).
+        // the right (the player stays where it is). The window's made a little wider than its panels need first, where the
+        // screen has the room, so that the width it has back afterwards is the one it had and not just what they need.
+        var screen = Placement.WorkArea(main);
+        var spare = Math.Min(60, screen.Right - Placement.BoundsOf(main).Right - 10);
+        if (spare > 10)
+        {
+            main.Width = Placement.BoundsOf(main).Width + spare;
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+
         var wide = Placement.BoundsOf(main);
         var putBack = main.OpenOnlyQueue(equalizer: true);
         await Task.Delay(TimeSpan.FromSeconds(3));
@@ -395,10 +407,10 @@ internal static partial class LayoutCheck
         await Task.Delay(TimeSpan.FromSeconds(3));
         (_, _, body) = main.PanelWidths();
         now = Placement.BoundsOf(main);
-        // Where it was, unless it hung off the screen's right edge: then only as far left as puts it on the screen.
-        var screen = Placement.WorkArea(main);
+        // Where it was, unless it hung off the screen's right edge: then only as far left as puts it on the screen. As wide
+        // as it was (2026-12-07: it came back only as wide as its panels needed).
         var expected = Math.Max(screen.X, Math.Min(wide.X, screen.Right - now.Width));
-        var again = body > main.PlayerPanelWidth + 50 && Math.Abs(now.X - expected) <= 4 && now.Width >= wide.Width - 10;
+        var again = body > main.PlayerPanelWidth + 50 && Math.Abs(now.X - expected) <= 4 && Math.Abs(now.Width - wide.Width) <= 4;
         lines.Add($"{(again ? "ok" : "MISMATCH")} {label}, the other windows open again: the single window is at {Describe(now)}, " +
             $"was at {Describe(wide)}; its body is {body:0} wide, the player {main.PlayerPanelWidth:0}");
         lines.AddRange(ClassicPanelLines(main, $"{label}, the other windows open again", count));
@@ -755,6 +767,87 @@ internal static partial class LayoutCheck
         var room = width >= 1400 && height >= 900;
         return $"{(beside || !room ? "ok" : "MISMATCH")} {label}: in a body {width:0} x {height:0}, the queue is " +
             $"{(beside ? "beside the player, the art under it" : "laid out as usual")}: {text}";
+    }
+
+    /// <summary>
+    /// The queue and the equalizer open with the player, in a single window made too short for all three, so one waits
+    /// out of sight; then single window off, where every window is shown, wholly on the screen, over no other, and they
+    /// end flush (2026-12-07: the one out of sight went back to where its window last was, over the others). Then the
+    /// single window gets its size back and the windows it closed open again, for the rest of the check.
+    /// </summary>
+    private static async Task<List<string>> CheckOutOfSightAsync(MainWindow main)
+    {
+        const string label = "a panel out of sight";
+        Doing(label);
+        var lines = new List<string>();
+        if (SingleWindow.IsOn())
+        {
+            SingleWindow.Toggle?.Invoke();
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+
+        var playerWidth = main.ActualWidth();
+        var putBack = main.OpenOnlyQueue(equalizer: true);
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        var windows = new Window[] { main }.Concat(main.OwnedWindows.Where(IsOnScreen)).ToList();
+        SingleWindow.Toggle?.Invoke();
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        var before = Placement.BoundsOf(main);
+        var screen = Placement.WorkArea(main);
+        main.Width = Math.Min(screen.Width - 20, playerWidth + 300);
+        main.Height = main.MinHeight;
+        main.MoveTo(screen.X + 10, screen.Y + 10);
+        await Task.Delay(TimeSpan.FromMilliseconds(1500));
+        var hidden = main.PanelsOutOfSight;
+        lines.Add($"{(hidden.Count > 0 ? "ok" : "MISMATCH")} {label}: the single window at {Describe(Placement.BoundsOf(main))} leaves out " +
+            $"{(hidden.Count > 0 ? string.Join(", ", hidden) : "nothing, so there's nothing to check")}; panels: " +
+            string.Join(", ", main.PlacesForWindows().Select(entry => $"{(entry.Key == main ? "player" : entry.Key.Title)} {Describe(entry.Value)}")));
+        SingleWindow.Toggle?.Invoke();
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        string NameOf(Window window) => window == main ? "player" : window.Title ?? "window";
+        var shown = windows.Where(IsOnScreen).Select(window => (Name: NameOf(window), At: Placement.BoundsOf(window))).ToList();
+        lines.Add($"{label}, single window off: " + string.Join(", ", windows.Select(window => $"{NameOf(window)} {(IsOnScreen(window) ? Describe(Placement.BoundsOf(window)) : "hidden")}")));
+        foreach (var window in windows.Where(window => !IsOnScreen(window)))
+        {
+            lines.Add($"MISMATCH {label}, single window off: the {NameOf(window)} isn't shown");
+        }
+
+        foreach (var (name, at) in shown.Where(entry => entry.At.X < screen.X - 4 || entry.At.Y < screen.Y - 4
+            || entry.At.Right > screen.Right + 4 || entry.At.Bottom > screen.Bottom + 4))
+        {
+            lines.Add($"MISMATCH {label}, single window off: the {name} at {Describe(at)} isn't wholly on the screen, {Describe(screen)}");
+        }
+
+        for (var i = 0; i < shown.Count; i++)
+        {
+            for (var j = i + 1; j < shown.Count; j++)
+            {
+                var overlap = shown[i].At.Intersect(shown[j].At);
+                if (overlap.Width > 4 && overlap.Height > 4)
+                {
+                    lines.Add($"MISMATCH {label}, single window off: the {shown[i].Name} and the {shown[j].Name} overlap by {overlap.Width:0} x {overlap.Height:0}");
+                }
+            }
+        }
+
+        var apart = windows.Count == 3 && shown.Count == 3;
+        lines.Add($"{(apart ? "ok" : "MISMATCH")} {label}, single window off: {shown.Count} of the player, equalizer, and queue are shown");
+        lines.AddRange(CheckFlush(main, $"{label}, single window off", windows.Skip(1)));
+        var playerNow = Placement.BoundsOf(main);
+        lines.Add($"{(Math.Abs(playerNow.Width - playerWidth) <= 4 ? "ok" : "MISMATCH")} {label}, single window off: the player is {playerNow.Width:0} wide, was {playerWidth:0}");
+
+        // The single window's size back: it's kept for next time, and the steps after this one open at it.
+        SingleWindow.Toggle?.Invoke();
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        main.Width = before.Width;
+        main.Height = before.Height;
+        main.MoveTo(before.X, before.Y);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        SingleWindow.Toggle?.Invoke();
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        putBack();
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        return lines;
     }
 
     /// <summary>

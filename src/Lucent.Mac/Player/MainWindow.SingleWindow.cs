@@ -77,6 +77,12 @@ public partial class MainWindow
     /// <summary>Where the single window was before it filled the screen (Shift+F11 or a double-click on its title bar), to go back to.</summary>
     private Rect? _singleBeforeFill;
 
+    /// <summary>
+    /// Only while single window is ending with a panel out of sight: where the window would be, grown to fit every panel,
+    /// which is where the panels were just laid out (<see cref="LayOutGrownToLeave"/>) for the windows to go to.
+    /// </summary>
+    private TileRect? _grownToLeave;
+
     /// <summary>How big the player was when the single window went to fill the screen.</summary>
     private double? _scaleBeforeFill;
 
@@ -197,13 +203,16 @@ public partial class MainWindow
         }
 
         SaveSingleWindowPlace();
+        var filled = _singleBeforeFill is not null;
         _singleBeforeFill = null;
         _sizeFromSingleWindow = true;
         _ = ForgetSizeFromSingleWindowSoon();
         _settings.SingleWindow = false;
         // Where each panel is now, so each window opens just there and the windows look as the single window did,
-        // ending flush along the bottom.
+        // ending flush along the bottom. With a panel out of sight, where they'd all be with the window grown to fit them.
+        LayOutGrownToLeave(filled);
         var places = PanelPlaces();
+        _grownToLeave = null;
         LineUpBottoms(places);
         KeepOnScreen(places, Placement.WorkArea(this));
         var giveBack = _panes.Keys.ToList();
@@ -234,6 +243,7 @@ public partial class MainWindow
         MinHeight = 0;
         MaxHeight = double.PositiveInfinity;
         _classicWideWidth = null;
+        _classicWidthBack = null;
         ApplyPlayerSize();
         // The classic player sizes the window to itself again.
         ShowClassicOnItsOwn();
@@ -321,7 +331,8 @@ public partial class MainWindow
         var changes = WindowChanges();
         foreach (var (window, pane) in _panes)
         {
-            if (pane.Box.Bounds.Width <= 0 || pane.Box.Bounds.Height <= 0)
+            // A panel out of sight has no place: its box keeps the bounds it last had, which is no longer where anything is.
+            if (!pane.Box.IsVisible || pane.Box.Bounds.Width <= 0 || pane.Box.Bounds.Height <= 0)
             {
                 continue;
             }
@@ -356,7 +367,7 @@ public partial class MainWindow
             : (Left + player.X, PlayerRoot.Bounds.Width);
         places[this] = new Rect(playerLeft, Math.Abs(playerTop - areaTop) < 2 ? Top : playerTop - HeaderHeight,
             playerWidth, PlayerRoot.Bounds.Height + HeaderHeight);
-        if (ownPlayer.Width > 0 && PlayerRoot.Bounds.Width > ownPlayer.Width && PlayerRoot.Bounds.Width >= area.Bounds.Width - 1)
+        if (ownPlayer.Width > 0 && PlayerRoot.Bounds.Width > ownPlayer.Width && PlayerRoot.Bounds.Width >= (_grownToLeave?.Width ?? area.Bounds.Width) - 1)
         {
             // Stretched across, the player had nothing beside it, only panels under it: as windows they go back to
             // the player's own width with it, so they all end flush.
@@ -381,6 +392,15 @@ public partial class MainWindow
             foreach (var (window, tile) in tiles)
             {
                 places[window] = new Rect(tile.Left, tile.Top, tile.Width, tile.Height);
+            }
+        }
+
+        if (_grownToLeave is { } grown && (Math.Abs(grown.Left - Left) > 0.5 || Math.Abs(grown.Top - Top) > 0.5))
+        {
+            // Grown to fit a panel that was out of sight, the window would have moved to stay on its screen: so do its panels' places.
+            foreach (var window in places.Keys.ToList())
+            {
+                places[window] = places[window].Translate(new Vector(grown.Left - Left, grown.Top - Top));
             }
         }
 
@@ -855,7 +875,11 @@ public partial class MainWindow
     /// (staying on its screen) if they wouldn't all fit; a panel that still doesn't fit waits, out of sight,
     /// until the window's made big enough.
     /// </summary>
-    private void Retile(bool grow = false)
+    /// <param name="leaving">
+    /// As single window ends with a panel out of sight: the panels are laid out as they'd be with the window grown to fit
+    /// them, where <see cref="_grownToLeave"/> says it would be, but the window itself, about to be the player's again, isn't.
+    /// </param>
+    private void Retile(bool grow = false, bool leaving = false)
     {
         if (!InSingleWindow || _paneArea is null || IsShuttingDown)
         {
@@ -868,7 +892,7 @@ public partial class MainWindow
         var header = HeaderHeight;
         // A classic skin's column of just the player, equalizer and playlist is as wide as the player; anything else gets the
         // room back, and the panels are laid out once the window has it.
-        if (WidenFromClassicColumn(grow))
+        if (!leaving && WidenFromClassicColumn(grow))
         {
             return;
         }
@@ -880,32 +904,60 @@ public partial class MainWindow
             smallestHeight = Math.Min(smallestHeight, column);
         }
 
-        MinWidth = smallestWidth;
-        MinHeight = smallestHeight + header;
-        var body = new Size(Math.Max(_paneArea.Bounds.Width, Bounds.Width), Math.Max(_paneArea.Bounds.Height, Bounds.Height - header));
+        if (!leaving)
+        {
+            MinWidth = smallestWidth;
+            MinHeight = smallestHeight + header;
+        }
+
+        // As wide as it was just given back from a classic skin's column, if it hasn't taken that width yet.
+        var body = new Size(Math.Max(Math.Max(_paneArea.Bounds.Width, Bounds.Width), _classicWidthBack ?? 0),
+            Math.Max(_paneArea.Bounds.Height, Bounds.Height - header));
         if (WindowState == WindowState.Normal)
         {
             var screen = Placement.WorkArea(this);
             var (width, height) = grow
                 ? SingleWindowLayout.Grown(body.Width, body.Height, tiles, style, (screen.Width, screen.Height - header))
                 : (Math.Max(body.Width, smallestWidth), Math.Max(body.Height, smallestHeight));
+            if (leaving && InClassicColumn)
+            {
+                // A classic skin's column stays the player's width, which the window is: only taller, for the panel out of sight.
+                (width, height) = SingleWindowLayout.ColumnGrown(body.Width, body.Height, tiles);
+            }
+
             if (width > body.Width + 0.5 || height > body.Height + 0.5)
             {
                 var place = SingleWindowLayout.OnScreen(new TileRect(Left, Top, width, height + header),
                     new TileRect(screen.X, screen.Y, screen.Width, screen.Height));
-                this.MoveTo(place.Left, place.Top);
-                Width = place.Width;
-                Height = place.Height;
+                if (leaving)
+                {
+                    _grownToLeave = place;
+                }
+                else
+                {
+                    this.MoveTo(place.Left, place.Top);
+                    Width = place.Width;
+                    Height = place.Height;
+                }
+
                 body = new Size(place.Width, place.Height - header);
             }
         }
 
         var laidOut = SingleWindowLayout.Arrange(body.Width, body.Height, tiles, style, _settings.SingleWindowSwaps);
+        if (leaving && laidOut.LeftOut.Count > 0)
+        {
+            // Not room for them all even grown (a screen too small for every panel): the panels stay as they are, and the
+            // windows go where they are, the one left out where it was last.
+            _grownToLeave = null;
+            return;
+        }
+
         // With nothing beside the player, it (and the equalizer under it) runs the whole width, so there's no empty block beside it.
         // A classic skin's are pictures that don't stretch: the window's as wide as they are instead (NarrowToClassicColumn).
         var arranged = WithDividers(laidOut, tiles);
         var layout = IsClassic ? arranged : SingleWindowLayout.Stretched(arranged, body.Width, tiles);
-        if (NarrowToClassicColumn(arranged, body))
+        if (!leaving && NarrowToClassicColumn(arranged, body))
         {
             return;
         }
@@ -962,7 +1014,7 @@ public partial class MainWindow
 
             // What it'd like as the layout has it, not as a line moved by hand has it, or each layout would
             // move the line again on top of the last.
-            if (_panes.Values.FirstOrDefault(pane => pane.Box == box) is { } pane && !tile.FixedSize
+            if (!leaving && _panes.Values.FirstOrDefault(pane => pane.Box == box) is { } pane && !tile.FixedSize
                 && laidOut.Places.TryGetValue(tile.Key, out var wanted))
             {
                 pane.Wanted = new Size(wanted.Width, wanted.Height);
@@ -970,6 +1022,29 @@ public partial class MainWindow
             }
         }
     }
+
+    /// <summary>
+    /// As single window ends with a panel out of sight (the window was made too small for it, so it was waiting for room):
+    /// the panels are laid out as they'd be with the window grown to fit them all, as it grows when a panel opens, so the
+    /// windows go where those panels are. The one that was out of sight gets a place of its own, flush with the rest,
+    /// where it used to open wherever it was last left, over the others. Not while the window fills the screen, which
+    /// has no more room to give: there a panel left out still opens where it was left.
+    /// </summary>
+    private void LayOutGrownToLeave(bool filled)
+    {
+        _grownToLeave = null;
+        if (filled || WindowState != WindowState.Normal || _paneArea is null || PanelsOutOfSight.Count == 0)
+        {
+            return;
+        }
+
+        Retile(grow: true, leaving: true);
+        UpdateLayout();
+    }
+
+    /// <summary>The panels with no room in the window as it is, which wait out of sight until it's bigger: their names.</summary>
+    internal IReadOnlyList<string> PanelsOutOfSight =>
+        _panes.Values.Where(pane => !pane.Box.IsVisible).Select(pane => KeyOf(pane) ?? "panel").ToList();
 
     /// <summary>Tidy layout (Shift+D) in the single window: the panels in the next balanced layout, any swaps and lines moved forgotten.</summary>
     private void TidySingleWindow()
@@ -1060,7 +1135,7 @@ public partial class MainWindow
         }
 
         var bounds = _singleBeforeFill ?? Placement.BoundsOf(this);
-        if (_singleBeforeFill is null && _classicWideWidth is { } wide)
+        if (_singleBeforeFill is null && (_classicWideWidth ?? _classicWidthBack) is { } wide)
         {
             // Narrowed to a classic skin's column: the width it had before, for the room it gets back.
             bounds = bounds.WithWidth(wide);

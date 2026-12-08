@@ -373,6 +373,17 @@ public static class SingleWindowLayout
     }
 
     /// <summary>
+    /// A classic skin's column (its player, equalizer, and playlist, one under the other) grown to fit them all: no
+    /// wider, as they're pictures that don't stretch, and as tall as they are together, the playlist no shorter than
+    /// its skin's smallest at the column's width (116 at 275, twice that at double size).
+    /// </summary>
+    public static (double Width, double Height) ColumnGrown(double width, double height, IReadOnlyList<TileWindow> panels)
+    {
+        var playlist = ClassicSkins.ClassicPlaylistFrame.MinHeight * width / ClassicSkins.ClassicPlaylistFrame.MinWidth;
+        return (width, Math.Max(height, panels.Sum(panel => panel.FixedSize ? panel.Height : Math.Max(panel.Height, playlist))));
+    }
+
+    /// <summary>
     /// Where the window goes as single window is switched on: around the windows that are open now (their
     /// outer edges, <paramref name="windows"/>), kept on the screen. The body is that less the title bar.
     /// </summary>

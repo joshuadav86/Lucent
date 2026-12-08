@@ -16,6 +16,13 @@ public partial class MainWindow
     /// <summary>The single window's width before it was narrowed to the classic player's column, to go back to.</summary>
     private double? _classicWideWidth;
 
+    /// <summary>
+    /// The width the window was just given back from the classic column, until it has it: panels laid out before the
+    /// window has taken its new size go by this, not by the column's width it still has (which once grew it only as far as
+    /// the panels needed, losing the width it had).
+    /// </summary>
+    private double? _classicWidthBack;
+
     /// <summary>The classic player's width, and its button strip's under it: the player's panel in the single window.</summary>
     private double ClassicPlayerWidth
     {
@@ -99,7 +106,20 @@ public partial class MainWindow
     {
         MaxWidth = double.PositiveInfinity;
         MaxHeight = double.PositiveInfinity;
-        if (_classicWideWidth is not { } wide || InClassicColumn)
+        if (InClassicColumn)
+        {
+            // The column again before the window took the width it was given back: that width is still the one to go back to.
+            _classicWideWidth ??= _classicWidthBack;
+            _classicWidthBack = null;
+            return false;
+        }
+
+        if (_classicWidthBack is { } back && Bounds.Width >= back - 0.5)
+        {
+            _classicWidthBack = null;
+        }
+
+        if (_classicWideWidth is not { } wide)
         {
             return false;
         }
@@ -112,11 +132,27 @@ public partial class MainWindow
                 new TileRect(screen.X, screen.Y, screen.Width, screen.Height));
             this.MoveTo(place.Left, place.Top);
             Width = place.Width;
+            _classicWidthBack = place.Width;
+            _ = ForgetClassicWidthBackSoon(place.Width);
             RetileSoon(grow);
             return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// A window that never takes the width it was given back (nothing should stop it) is laid out as wide as it is,
+    /// not as wide as it was meant to be.
+    /// </summary>
+    private async Task ForgetClassicWidthBackSoon(double width)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(0.5));
+        if (_classicWidthBack == width && !IsShuttingDown)
+        {
+            _classicWidthBack = null;
+            RetileSoon();
+        }
     }
 
     /// <summary>
