@@ -663,7 +663,29 @@ internal static class DockedBlockCheck
                 $"but {string.Join(", ", offScreen.Select(entry => $"{entry.Key} goes to {entry.Value}"))}.");
         }
 
-        return 14;
+        // A small screen (1024 by 674, the smallest in CI) with the queue under the visuals and no room down either
+        // side of the block: the library still has a place on the screen, under the visuals, which give up what they
+        // can spare. (The app once opened it partly off the screen here, where it had been left waiting on the
+        // player's left.)
+        var small = new TileRect(0, 31, 1024, 674);
+        var smallPlayer = new TileRect(20, 64, player.Width, player.Height);
+        var smallEqualizer = new TileRect(20, smallPlayer.Bottom, equalizer.Width, equalizer.Height);
+        var smallVisuals = new TileRect(smallPlayer.Right, 64, small.Right - 20 - smallPlayer.Right, smallEqualizer.Bottom - 64 - 160);
+        var crowded = new List<DockedWindow>
+        {
+            Docked(player, smallPlayer), Docked(equalizer, smallEqualizer), Docked(visuals, smallVisuals),
+            Docked(windows[TileKind.Queue], new TileRect(smallVisuals.Left, smallVisuals.Bottom, smallVisuals.Width, 160)),
+        };
+        var waiting = windows[TileKind.Library] with { Width = 474, Height = 200 };
+        var onSmall = DockedBlock.Open(small, crowded, none, waiting);
+        CheckOpened(problems, "Separate windows, a small screen: opening Library", small, crowded, none, waiting, onSmall, canMove: true);
+        if (!onSmall.Places.TryGetValue(waiting.Key, out var waitingAt) || !waitingAt.IsInside(small))
+        {
+            problems.Add("Separate windows, a small screen: with the queue under the visuals and no room down either side, the library should still open on the screen, " +
+                $"but {(onSmall.LeftOut.Count > 0 ? "it found no place" : $"it's at {waitingAt}")}.");
+        }
+
+        return 15;
     }
 
     /// <summary>Windows apart from the block, and a player that can't move.</summary>

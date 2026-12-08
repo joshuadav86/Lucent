@@ -13,8 +13,9 @@ namespace Lucent;
 /// equalizer closes (the queue under it takes its room) and opens again, right under the player, still flush, and
 /// every window is back where it was. The
 /// player's minimized and brought back: every window is where it was (Windows hides the player's windows by itself
-/// meanwhile, which mustn't count as closing them, so quitting while minimized still opens them all next time). A window Lucent left on its own docks again the next time it
-/// opens; one the user put somewhere by hand opens there again. On a screen too small for every window to dock
+/// meanwhile, which mustn't count as closing them, so quitting while minimized still opens them all next time). A
+/// window Lucent left on its own docks again the next time it opens, and so does one it left partly off the edge of
+/// the screen; one the user put somewhere by hand opens there again. On a screen too small for every window to dock
 /// (DockedBlock finds no place), the ones that can't are let off, and so is ending flush from then on; a screen of
 /// 1900 by 950 or more has room for them all. The Mac app checks the same.
 /// </summary>
@@ -50,6 +51,15 @@ public partial class MainWindow
         var screen = ScreenArea.Of(this);
         var roomy = screen.Width >= 1900 && screen.Height >= 950;
         lines.Add($"{label}: to start with, on a screen of {Describe(screen)}: {DescribeAll(PlacesNow())}");
+
+        // D with the queue and the library closed: each is remembered as docked, so it docks as it opens wherever it
+        // waits meanwhile (the library waits on the player's left, which can be past the screen's edge, or on the
+        // next screen along, where it once opened again).
+        foreach (var kind in new[] { TileKind.Queue, TileKind.Library })
+        {
+            var docks = RemembersDocked(kind);
+            lines.Add($"{(docks ? "ok" : "MISMATCH")} {label}: after D, the closed {NameOfKind(kind)} {(docks ? "is" : "isn't")} remembered as docked");
+        }
 
         // Each opens docked onto the player's block.
         var flush = true;
@@ -139,6 +149,30 @@ public partial class MainWindow
             var now = OnScreen(library);
             lines.Add($"{(!Near(now, aside, 4, 4) ? "ok" : "MISMATCH")} {label}: the library, left on its own at {Describe(aside)} (not by hand), opens again at {Describe(now)}");
             lines.AddRange(SeparateWindowLines($"{label}: the library docks again", library, opens: true, docked, roomy, flush &= docked));
+        }
+
+        // So does one Lucent left partly off the edge of the screen, its middle past the edge (a closed library waits
+        // on the player's left after D, which on a small screen is there): that's no other screen it was left on, so
+        // it doesn't open there again. Only with one screen, where past the edge is no screen for certain.
+        if (OpenWindow(TileKind.Library) is { } offEdge && SystemParameters.VirtualScreenWidth <= SystemParameters.PrimaryScreenWidth + 1
+            && SystemParameters.VirtualScreenHeight <= SystemParameters.PrimaryScreenHeight + 1)
+        {
+            PutAside(offEdge, screen.Left - 240, screen.Top + 60, 360, 300);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            var left = OnScreen(offEdge);
+            RememberPlaces(byHand: null);
+            ToggleWindowOf(TileKind.Library);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            ToggleWindowOf(TileKind.Library);
+            var docked = DockedLast;
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            var now = OnScreen(offEdge);
+            var onScreen = now.Left >= screen.Left - 4 && now.Top >= screen.Top - 4 && now.Right <= screen.Right + 4 && now.Bottom <= screen.Bottom + 4;
+            // Docked, it's wholly on the screen. With no room to dock (a small screen), it opened the way it used to,
+            // which is only checked for not being where it was left.
+            var good = !Near(now, left, 4, 4) && (onScreen || !docked && !roomy);
+            lines.Add($"{(good ? "ok" : "MISMATCH")} {label}: the library, left partly off the screen at {Describe(left)} (not by hand), opens again at {Describe(now)}");
+            lines.AddRange(SeparateWindowLines($"{label}: the library docks again from off the screen", offEdge, opens: true, docked, roomy, flush &= docked));
         }
 
         // One the user put somewhere by hand opens there again.

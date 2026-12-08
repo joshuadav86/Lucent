@@ -88,26 +88,36 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Whether a remembered place is on another screen than the player's (its middle is off the player's screen). A
-    /// window left there goes back there: Lucent only docks windows on the player's own screen.
+    /// Whether a remembered place is on another screen than the player's: its middle is on a screen that isn't the
+    /// player's. A window left there goes back there: Lucent only docks windows on the player's own screen. A place
+    /// with its middle past the edge of the screens altogether is on no other screen, and the window docks like any
+    /// other (a closed library waits on the player's left after D, which on a small screen is past the screen's edge).
     /// </summary>
     private bool OnAnotherScreen(WindowBounds saved)
     {
-        var area = Placement.WorkArea(this);
-        var (x, y) = (saved.Left + saved.Width / 2, saved.Top + saved.Height / 2);
-        return x < area.Left || x > area.Right || y < area.Top || y > area.Bottom;
+        var middle = new Point(saved.Left + saved.Width / 2, saved.Top + saved.Height / 2);
+        var mine = (Screens.ScreenFromWindow(this) ?? Screens.Primary)?.Bounds;
+        var scale = Placement.Scale(this);
+        // A screen's right and bottom edges aren't its own (they're the next screen's first line), as on Windows.
+        return Screens.All.Any(screen => screen.Bounds != mine
+            && middle.X >= screen.Bounds.X / scale && middle.X < screen.Bounds.Right / scale
+            && middle.Y >= screen.Bounds.Y / scale && middle.Y < screen.Bounds.Bottom / scale);
     }
 
     /// <summary>
     /// D and Reset to default layout put every window back together: after them no window counts as put somewhere by
-    /// hand, the closed ones included, so each opens docked again.
+    /// hand or left apart, the closed ones included, so each opens docked again. A closed window keeps what's
+    /// remembered about it, and a closed library waits on the player's left, which can be past the screen's edge or
+    /// on the next screen along: remembered as docked, it docks from there as it opens. The windows that are shown
+    /// are remembered afresh once they're arranged.
     /// </summary>
     private void ForgetPlacedByHand()
     {
         _movedByHand.Clear();
-        foreach (var place in _settings.Windows.Values)
+        foreach (var (name, place) in _settings.Windows)
         {
             place.ByHand = false;
+            place.Docked = name != "Player";
         }
     }
 
@@ -288,6 +298,14 @@ public partial class MainWindow
 
     /// <summary>For the layout check: whether the window that opened last was docked onto the player's block (DockedBlock found it a place).</summary>
     internal bool DockedLast { get; private set; }
+
+    /// <summary>
+    /// For the layout check: whether the closed queue or library is remembered as docked and not put somewhere by hand
+    /// (or isn't remembered at all), so it docks as it opens, wherever it waits meanwhile.
+    /// </summary>
+    internal bool RemembersDocked(TileKind kind) =>
+        !_settings.Windows.TryGetValue((kind == TileKind.Queue ? (ToolWindow)_queue : _libraryWindow).PlacementName, out var saved)
+        || saved.Docked && !saved.ByHand;
 
     /// <summary>For the layout check: the queue, library, visuals, equalizer, artwork, or analyzer, if it's open.</summary>
     internal Window? OpenWindow(TileKind kind) => kind switch
