@@ -1,0 +1,214 @@
+using System.Windows;
+using Lucent.Layout;
+using Lucent.Windows;
+
+namespace Lucent;
+
+/// <summary>
+/// Part of the layout check: separate windows (2026-12-08, Joshua found windows opening unattached to the player,
+/// floating off to the side or over another window). From the player, the equalizer, and the visuals laid out
+/// together, the queue, the library, the artwork, and the analyzer open one at a time: each is shown, on the screen,
+/// over no other window, and attached to the others, and the windows still end flush, one clean block. The analyzer
+/// and the queue then close (the windows beside them take the room back, still flush) and the queue opens again. A
+/// window Lucent left on its own docks again the next time it opens; one the user put somewhere by hand opens there
+/// again. On a screen too small for every window to dock (DockedBlock finds no place), the ones that can't are let
+/// off, and so is ending flush from then on; a full HD screen at 100% has room for them all. The Mac app checks the same.
+/// </summary>
+public partial class MainWindow
+{
+    private async Task<List<string>> CheckSeparateWindowsAsync()
+    {
+        const string label = "separate windows";
+        var lines = new List<string>();
+        if (InSingleWindow)
+        {
+            LeaveSingleWindow();
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+
+        // Just the player, the equalizer, and the visuals to start with, laid out together as on a first run.
+        var kinds = new[] { TileKind.Queue, TileKind.Library, TileKind.Artwork, TileKind.Analyzer };
+        var wereOpen = kinds.Where(kind => OpenWindow(kind) is not null).ToList();
+        foreach (var kind in wereOpen)
+        {
+            ToggleWindowOf(kind);
+        }
+
+        var opened = new[] { TileKind.Equalizer, TileKind.Visuals }.Where(kind => OpenWindow(kind) is null).ToList();
+        foreach (var kind in opened)
+        {
+            ToggleWindowOf(kind);
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        ArrangeAll();
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        var screen = ScreenArea.Of(this);
+        var roomy = screen.Width >= 1900 && screen.Height >= 1000;
+        lines.Add($"{label}: to start with, on a screen of {Describe(screen)}: {DescribeAll(PlacesNow())}");
+
+        // Each opens docked onto the player's block.
+        var flush = true;
+        foreach (var kind in kinds)
+        {
+            ToggleWindowOf(kind);
+            var docked = DockedLast;
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            lines.AddRange(SeparateWindowLines($"{label}: the {NameOfKind(kind)} opens", OpenWindow(kind), docked, roomy, flush &= docked));
+        }
+
+        // The analyzer closes, then the queue: the windows beside each take its room back.
+        foreach (var kind in new[] { TileKind.Analyzer, TileKind.Queue })
+        {
+            if (OpenWindow(kind) is not null)
+            {
+                ToggleWindowOf(kind);
+                await Task.Delay(TimeSpan.FromMilliseconds(1500));
+                lines.AddRange(SeparateWindowLines($"{label}: the {NameOfKind(kind)} closes", null, docked: true, roomy, flush));
+            }
+        }
+
+        ToggleWindowOf(TileKind.Queue);
+        var again = DockedLast;
+        await Task.Delay(TimeSpan.FromMilliseconds(1500));
+        lines.AddRange(SeparateWindowLines($"{label}: the queue opens again", OpenWindow(TileKind.Queue), again, roomy, flush &= again));
+
+        // A window Lucent left on its own (not the user) docks again the next time it opens.
+        if (OpenWindow(TileKind.Library) is { } library && SpotApart(260, 250) is { } aside)
+        {
+            PutAside(library, aside.Left, aside.Top, aside.Width, aside.Height);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            RememberPlaces(byHand: null);
+            ToggleWindowOf(TileKind.Library);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            ToggleWindowOf(TileKind.Library);
+            var docked = DockedLast;
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            var now = OnScreen(library);
+            lines.Add($"{(!Near(now, aside, 4, 4) ? "ok" : "MISMATCH")} {label}: the library, left on its own at {Describe(aside)} (not by hand), opens again at {Describe(now)}");
+            lines.AddRange(SeparateWindowLines($"{label}: the library docks again", library, docked, roomy, flush &= docked));
+        }
+
+        // One the user put somewhere by hand opens there again.
+        if (OpenWindow(TileKind.Artwork) is { } artwork && SpotApart(260, 250) is { } byHand)
+        {
+            PutAside(artwork, byHand.Left, byHand.Top, byHand.Width, byHand.Height);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            RememberPlaces(byHand: artwork);
+            ToggleWindowOf(TileKind.Artwork);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            ToggleWindowOf(TileKind.Artwork);
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            var now = OpenWindow(TileKind.Artwork) is { } reopened ? OnScreen(reopened) : Rect.Empty;
+            lines.Add($"{(Near(now, byHand, 4, 4) ? "ok" : "MISMATCH")} {label}: the artwork, put at {Describe(byHand)} by hand, opens again at {(now.IsEmpty ? "(not shown)" : Describe(now))}");
+        }
+
+        // The windows that were open before, back together round the player, for the checks after this one.
+        foreach (var kind in kinds.Where(kind => OpenWindow(kind) is not null != wereOpen.Contains(kind)).Concat(opened))
+        {
+            ToggleWindowOf(kind);
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        ArrangeAll();
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        return lines;
+    }
+
+    private static string NameOfKind(TileKind kind) => kind.ToString().ToLowerInvariant();
+
+    /// <summary>
+    /// After a window opens or closes with the windows apart: the one that opened is shown, and (docked onto the player's
+    /// block) every window is on the screen, none is over another, the one that opened is against another, and they
+    /// end flush. A window DockedBlock had no room for is only a mismatch on a roomy screen.
+    /// </summary>
+    private List<string> SeparateWindowLines(string name, Window? opened, bool docked, bool roomy, bool flush)
+    {
+        var lines = new List<string>();
+        var places = PlacesNow();
+        lines.Add($"{name}: {DescribeAll(places)}");
+        if (opened is not null && (!places.TryGetValue(opened, out var at) || at.IsEmpty))
+        {
+            lines.Add($"MISMATCH {name}: it isn't shown");
+            return lines;
+        }
+
+        if (!docked)
+        {
+            lines.Add($"{(roomy ? "MISMATCH" : "ok")} {name}: there's no room for it against the player's block on this screen, so it opened the way it used to");
+            return lines;
+        }
+
+        if (!flush)
+        {
+            // A window before this one had nowhere to dock, and may be anywhere, so the block isn't looked at.
+            if (opened is not null)
+            {
+                lines.Add($"ok {name}: docked onto the player's block");
+            }
+
+            return lines;
+        }
+
+        var screen = ScreenArea.Of(this);
+        var shown = places.Where(entry => !entry.Value.IsEmpty).ToList();
+        for (var i = 0; i < shown.Count; i++)
+        {
+            var (window, place) = shown[i];
+            if (place.Left < screen.Left - 4 || place.Top < screen.Top - 4 || place.Right > screen.Right + 4 || place.Bottom > screen.Bottom + 4)
+            {
+                lines.Add($"MISMATCH {name}: the {NameFor(window)} at {Describe(place)} isn't wholly on the screen, {Describe(screen)}");
+            }
+
+            for (var j = i + 1; j < shown.Count; j++)
+            {
+                var overlap = Rect.Intersect(place, shown[j].Value);
+                if (!overlap.IsEmpty && overlap.Width > 4 && overlap.Height > 4)
+                {
+                    lines.Add($"MISMATCH {name}: the {NameFor(window)} and the {NameFor(shown[j].Key)} overlap by {overlap.Width:0} x {overlap.Height:0}");
+                }
+            }
+        }
+
+        if (opened is not null)
+        {
+            var mine = places[opened];
+            var attached = shown.Any(entry => entry.Key != opened
+                && ((Touch(mine.Left, entry.Value.Right) || Touch(mine.Right, entry.Value.Left)) && Down(mine, entry.Value)
+                    || (Touch(mine.Top, entry.Value.Bottom) || Touch(mine.Bottom, entry.Value.Top)) && Across(mine, entry.Value)));
+            lines.Add($"{(attached ? "ok" : "MISMATCH")} {name}: it's at {Describe(mine)}, {(attached ? "against" : "not against")} another window");
+        }
+
+        lines.AddRange(CheckFlush(name, places));
+        return lines;
+    }
+
+    /// <summary>
+    /// A place on the screen that's on its own: none of its edges near an edge of a window that's shown, so it isn't
+    /// docked to any of them (it may be over them). Null if there's none, which there always is.
+    /// </summary>
+    private Rect? SpotApart(double width, double height)
+    {
+        var screen = ScreenArea.Of(this);
+        var others = PlacesNow().Values.Where(place => !place.IsEmpty).ToList();
+        bool Clear(double edge, IEnumerable<double> edges) => edges.All(other => Math.Abs(edge - other) > 8);
+        for (var step = 0; step < 40; step++)
+        {
+            var spot = new Rect(screen.Left + 13 + step * 17, screen.Top + 11 + step * 7, width, height);
+            if (spot.Right > screen.Right || spot.Bottom > screen.Bottom)
+            {
+                break;
+            }
+
+            if (Clear(spot.Left, others.SelectMany(other => new[] { other.Left, other.Right }))
+                && Clear(spot.Right, others.SelectMany(other => new[] { other.Left, other.Right }))
+                && Clear(spot.Top, others.SelectMany(other => new[] { other.Top, other.Bottom }))
+                && Clear(spot.Bottom, others.SelectMany(other => new[] { other.Top, other.Bottom })))
+            {
+                return spot;
+            }
+        }
+
+        return null;
+    }
+}

@@ -444,7 +444,16 @@ internal static class DockedBlockCheck
             problems.Add("Separate windows, usual places: closing the analyzer under the visuals should give the visuals their room back, and move nothing else.");
         }
 
-        return 10;
+        // Closing a queue right under the player (no equalizer): nothing's left under the player to end level with, and
+        // the visuals beside it would be squeezed to a strip, so they keep their size.
+        var underPlayer = DockedBlock.Close(noEqualizer, windows[TileKind.Queue].Key, none);
+        if (underPlayer.Count != 0)
+        {
+            problems.Add("Separate windows, usual places: closing the queue right under the player should leave the visuals beside them the size they are, " +
+                $"but {string.Join(", ", underPlayer.Select(entry => $"{entry.Key} goes to {entry.Value}"))}.");
+        }
+
+        return 11;
     }
 
     /// <summary>Windows apart from the block, and a player that can't move.</summary>

@@ -113,6 +113,7 @@ public partial class MainWindow
     /// <param name="stillToCome">Windows that will dock after it, so where they are now doesn't count as taken.</param>
     private bool DockIntoBlock(Window window, IReadOnlyCollection<Window>? stillToCome = null)
     {
+        DockedLast = false;
         if (!DocksOneByOne || WindowLocks.Holds(window)
             || TileKindOf(window) is not { } kind || kind is TileKind.Player or TileKind.Radio or TileKind.Editor)
         {
@@ -142,6 +143,7 @@ public partial class MainWindow
 
         PutInPlace(result.Places.Select(entry =>
             (entry.Key == name ? window : block.First(docked => docked.Docked.Key == entry.Key).Window, entry.Value)));
+        DockedLast = true;
         return true;
     }
 
@@ -227,5 +229,66 @@ public partial class MainWindow
                 window.Opened += OnOpened;
             }
         }
+    }
+
+    // ---- For the layout check (Diagnostics/LayoutCheck.SeparateWindows.cs) ----
+
+    /// <summary>For the layout check: whether the window that opened last was docked onto the player's block (DockedBlock found it a place).</summary>
+    internal bool DockedLast { get; private set; }
+
+    /// <summary>For the layout check: the queue, library, visuals, equalizer, artwork, or analyzer, if it's open.</summary>
+    internal Window? OpenWindow(TileKind kind) => kind switch
+    {
+        TileKind.Queue => _queue.IsVisible ? _queue : null,
+        TileKind.Library => _libraryWindow.IsVisible ? _libraryWindow : null,
+        TileKind.Visuals => _visuals.IsVisible ? _visuals : null,
+        TileKind.Equalizer => OpenEqualizerWindow,
+        TileKind.Artwork => ArtworkWindow.Current,
+        TileKind.Analyzer => AnalyzerWindow.Current,
+        _ => null,
+    };
+
+    /// <summary>For the layout check: opens or closes one of them, as its button on the player does.</summary>
+    internal void ToggleWindowOf(TileKind kind)
+    {
+        switch (kind)
+        {
+            case TileKind.Queue:
+                ToggleWindow(_queue);
+                break;
+            case TileKind.Library:
+                ToggleWindow(_libraryWindow);
+                break;
+            case TileKind.Visuals:
+                ToggleWindow(_visuals);
+                break;
+            case TileKind.Equalizer:
+                ToggleEqualizer();
+                break;
+            case TileKind.Artwork:
+                ToggleArtwork();
+                break;
+            case TileKind.Analyzer:
+                ToggleAnalyzer();
+                break;
+        }
+    }
+
+    /// <summary>For the layout check: every window put back together round the player, as D does.</summary>
+    internal void ArrangeAll() => ArrangeWindows();
+
+    /// <summary>For the layout check: puts a window somewhere on its own, wherever the others are.</summary>
+    internal void PutAside(Window window, double left, double top, double width, double height)
+    {
+        _justPut.Remove(window);
+        Place(window, left, top, width, height);
+    }
+
+    /// <summary>For the layout check: remembers where every window is, <paramref name="byHand"/> as one the user has just dragged there.</summary>
+    internal void RememberPlaces(Window? byHand)
+    {
+        _movedByHand = byHand;
+        SavePlacements();
+        _movedByHand = null;
     }
 }
