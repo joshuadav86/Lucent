@@ -25,7 +25,8 @@ namespace Lucent.Mac;
 /// queue beside it", and then with the queue closed and the line under the equalizer dragged up, folding the equalizer,
 /// and with the equalizer and the artwork closed too and the lines beside and under the player dragged (CheckPlayerLinesAsync).
 /// Last, as separate windows, the queue, library, artwork, and analyzer open one at a time, each docked onto the player's
-/// block and the block still flush, and close again (CheckSeparateWindowsAsync).
+/// block and the block still flush, and close again (CheckSeparateWindowsAsync). Then edges between them are dragged,
+/// the windows on each line resizing together, and the queue is dropped back under the equalizer (CheckEdgeDragsAsync).
 /// </summary>
 internal static partial class LayoutCheck
 {
@@ -343,6 +344,10 @@ internal static partial class LayoutCheck
             // Separate windows: each window that opens docks onto the player's block, and the block stays one clean
             // shape as they open and close (2026-12-08, CheckSeparateWindowsAsync).
             lines.AddRange(await CheckSeparateWindowsAsync(only));
+
+            // Separate windows: an edge that's dragged takes the windows on its line with it and the ones against it
+            // give way, and a window dropped near the block docks flush (2026-12-08, CheckEdgeDragsAsync).
+            lines.AddRange(await CheckEdgeDragsAsync(only));
         }
 
         return lines;

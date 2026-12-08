@@ -30,8 +30,8 @@ for run in first reopened; do
   cp "$work/layout-check-first.txt.visuals" "$LUCENT_LAYOUT_CHECK.visuals" 2> /dev/null || true
   "$exe" > "$work/layout-$run.log" 2>&1 &
   app=$!
-  # A run takes three to four minutes (the check waits for each layout to settle), so six is a hang.
-  for _ in $(seq 1 360); do kill -0 "$app" 2> /dev/null || break; sleep 1; done
+  # A run takes four to five minutes (the check waits for each layout to settle), so eight is a hang.
+  for _ in $(seq 1 480); do kill -0 "$app" 2> /dev/null || break; sleep 1; done
   # What the check was doing every five seconds (src/Lucent.Mac/Diagnostics/LayoutCheck.Diary.cs), so a slow or stuck
   # run shows where its time went.
   echo "The layout check's diary ($run run):"
