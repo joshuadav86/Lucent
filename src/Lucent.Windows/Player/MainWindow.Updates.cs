@@ -47,8 +47,34 @@ public partial class MainWindow
         UpdateCheckOutcome.Ready => ReadyStatus(result.Version!),
         UpdateCheckOutcome.UpToDate => $"You're up to date: Lucent {AppInfo.Version} is the newest.",
         UpdateCheckOutcome.NotInstalled => "This copy of Lucent was run from the zip, so it can't update itself. Install it with the setup from Lucent's releases page to get updates.",
+        UpdateCheckOutcome.DownloadFailed => $"Lucent {result.Version} didn't finish downloading. Lucent tries again at its next check, or you can check again now.",
         _ => "Couldn't check for updates. Check your internet connection and try again.",
     };
+
+    /// <summary>
+    /// How far along the update's download is, under the Updates tab. Only while a check asked for here is
+    /// still running: a report that arrives after the download is over mustn't write over what it found.
+    /// </summary>
+    private void ShowDownloadProgress(string version, int percent)
+    {
+        if (_checkingForUpdates)
+        {
+            ShowUpdateStatus($"Downloading Lucent {version}… {percent}%", readyToInstall: false);
+        }
+    }
+
+    /// <summary>
+    /// The build that was ready has gone: a newer one's download failed and took it along. There's nothing
+    /// to install until a later check brings the newest build.
+    /// </summary>
+    private void ShowUpdateLost()
+    {
+        UpdateButton.Visibility = Visibility.Collapsed;
+        if (RestartToUpdateButton.Visibility == Visibility.Visible)
+        {
+            ShowUpdateStatus(null, readyToInstall: false);
+        }
+    }
 
     private string ReadyStatus(string version) => _settings.InstallUpdatesAutomatically
         ? $"Lucent {version} is ready. Restart to install it now, or it installs when you close Lucent."
