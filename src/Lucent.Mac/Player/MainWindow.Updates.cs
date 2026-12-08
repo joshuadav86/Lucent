@@ -59,6 +59,19 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>
+    /// The build that was ready has gone: a newer one's download failed and took it along. There's nothing
+    /// to install until a later check brings the newest build.
+    /// </summary>
+    private void ShowUpdateLost()
+    {
+        UpdateButton.IsVisible = false;
+        if (RestartToUpdateButton.IsVisible)
+        {
+            ShowUpdateStatus(null, readyToInstall: false);
+        }
+    }
+
     private string ReadyStatus(string version) => _settings.InstallUpdatesAutomatically
         ? $"Lucent {version} is ready. Restart to install it now, or it installs when you close Lucent."
         : $"Lucent {version} is ready. It installs only when you choose Restart and install.";

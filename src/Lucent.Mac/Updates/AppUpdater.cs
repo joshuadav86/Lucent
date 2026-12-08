@@ -72,10 +72,11 @@ public sealed partial class AppUpdater
     // How long a download may go without getting any further before Lucent drops it and starts it again.
     // A connection to GitHub can go quiet without closing, and Velopack waits on it without limit: the
     // update never arrives, "Downloading…" stays up, and every later check queues behind it. There's one
-    // window for each attempt, and they lengthen, so a slow connection that takes minutes over each
-    // hundredth of a build still gets there.
+    // window for each attempt, and they lengthen, so a slow connection still gets there: Velopack reports
+    // only every three or four hundredths of a build (about 5 MB), and the first window has to cover
+    // connecting as well.
     private static readonly TimeSpan[] StallWindows =
-        [TimeSpan.FromSeconds(90), TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(15)];
+        [TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)];
 
     /// <summary>
     /// Raised on a background thread once a newer build has downloaded and is ready to install. It's
@@ -94,6 +95,13 @@ public sealed partial class AppUpdater
     /// 0 to 100. A download that had to start again goes back to 0.
     /// </summary>
     public event Action<string, int>? DownloadProgress;
+
+    /// <summary>
+    /// Raised on a background thread when the build that was ready to install is gone: a newer build's
+    /// download failed, and Velopack clears out every other downloaded build when one does. A later
+    /// check downloads the newest build afresh and raises <see cref="UpdateReady"/> again.
+    /// </summary>
+    public event Action? UpdateLost;
 
     /// <summary>False for Lucent run from the zip, which can't update itself.</summary>
     public bool IsInstalled => _stable.IsInstalled;
@@ -233,11 +241,13 @@ public sealed partial class AppUpdater
                         return;
                     }
 
-                    // It got further, so it hasn't stalled: the wait starts over.
+                    // It got further, so it hasn't stalled: the wait starts over. Once it's all here the
+                    // wait ends, so the checks that follow can't be cut short. (On Windows, Velopack also
+                    // leaves its own updater as it was if this was cancelled by the time it finishes.)
                     reached = percent;
                     try
                     {
-                        stalled.CancelAfter(window);
+                        stalled.CancelAfter(percent >= 100 ? Timeout.InfiniteTimeSpan : window);
                     }
                     catch (ObjectDisposedException)
                     {
@@ -253,10 +263,12 @@ public sealed partial class AppUpdater
             }
             catch (Exception ex) when (attempt + 1 < StallWindows.Length && !_applying)
             {
+                ForgetLostBuild();
                 ErrorLog.Write("Downloading an update (it starts again)", ex);
             }
             catch (Exception ex)
             {
+                ForgetLostBuild();
                 throw new UpdateDownloadException(version, ex);
             }
 
@@ -266,6 +278,25 @@ public sealed partial class AppUpdater
                 DownloadProgress?.Invoke(version, 0);
             }
         }
+    }
+
+    /// <summary>
+    /// After a download fails: Velopack clears out every other downloaded build when one does, the build
+    /// that was waiting to install included, so there's nothing ready any more and nothing to hand over
+    /// when Lucent closes.
+    /// </summary>
+    private void ForgetLostBuild()
+    {
+        if (_downloaded is null)
+        {
+            return;
+        }
+
+        _downloaded = null;
+        _downloadedWith = null;
+        _downloadedFrom = null;
+        _downloadedRelease = null;
+        UpdateLost?.Invoke();
     }
 
     /// <summary>

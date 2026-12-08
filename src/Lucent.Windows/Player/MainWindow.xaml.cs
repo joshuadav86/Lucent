@@ -308,6 +308,7 @@ public partial class MainWindow : Window
         });
         _updater.Downloading += version => Dispatcher.BeginInvoke(() => ShowUpdateStatus($"Downloading Lucent {version}…", readyToInstall: false));
         _updater.DownloadProgress += (version, percent) => Dispatcher.BeginInvoke(() => ShowDownloadProgress(version, percent));
+        _updater.UpdateLost += () => Dispatcher.BeginInvoke(() => ShowUpdateLost());
         _updater.EveryBuild = _settings.EveryBuild;
         _updater.InstallAutomatically = _settings.InstallUpdatesAutomatically;
         _ = _updater.RunAsync();
