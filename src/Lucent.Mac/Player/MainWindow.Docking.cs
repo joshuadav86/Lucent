@@ -2,14 +2,16 @@ using Avalonia;
 using Avalonia.Controls;
 using Lucent.Layout;
 using Lucent.Mac.Windows;
+using Lucent.Settings;
 
 namespace Lucent.Mac;
 
 // Separate windows: a window that opens docks onto the player's block (the player and the windows docked to it),
-// its edges in line with its neighbours', and as one closes the neighbour it took its room from takes it back.
+// its edges in line with its neighbours', and as one closes the neighbours it took its room from take it back.
 // Where each goes is DockedBlock in Lucent.Core, shared with the Windows app and checked by tools/LayoutCheck. A
-// window only opens somewhere else when it was put there by hand (dragged or resized apart from the block, or
-// placed by a saved layout), when it's locked, or as Lucent starts, when everything goes back as it was.
+// window only opens somewhere else when it was put there by hand (dragged, resized or swapped apart from the
+// block, placed by a saved layout, or left on another screen), when it's locked, or as Lucent starts, when
+// everything goes back as it was.
 public partial class MainWindow
 {
     /// <summary>
@@ -18,8 +20,11 @@ public partial class MainWindow
     /// </summary>
     private bool _placingLayout;
 
-    /// <summary>The window the user has just finished dragging or resizing, until its place has been remembered.</summary>
-    private Window? _movedByHand;
+    /// <summary>
+    /// The windows the user has just put somewhere (the one dragged or resized, and one it changed places with), until
+    /// their places have been remembered.
+    /// </summary>
+    private readonly HashSet<Window> _movedByHand = new();
 
     /// <summary>
     /// Where windows have just been put, and when. A window takes a moment to be the size it's been given, and one
@@ -34,12 +39,23 @@ public partial class MainWindow
     /// <summary>The name a window's place is kept under, which is its key in the block too.</summary>
     private static string BlockNameOf(Window window) => WindowLocks.NameOf(window) ?? TileKindOf(window).ToString()!;
 
+    /// <summary>
+    /// Where a window has just been put, while that's still where it's been asked to be: once anything else has moved
+    /// or resized it (a drag, another layout), where it is counts again.
+    /// </summary>
+    private TileRect? JustPut(Window window) =>
+        _justPut.TryGetValue(window, out var put) && Environment.TickCount64 - put.At < 400
+        && Math.Abs(window.Left() - put.Place.Left) < 1 && Math.Abs(window.Top() - put.Place.Top) < 1
+        && (SizesItself(window) || Math.Abs(window.Width - put.Place.Width) < 1 && Math.Abs(window.Height - put.Place.Height) < 1)
+            ? put.Place
+            : null;
+
     /// <summary>Where a window is now, or where it's just been put.</summary>
     private TileRect PlaceOf(Window window)
     {
-        if (_justPut.TryGetValue(window, out var put) && Environment.TickCount64 - put.At < 400)
+        if (JustPut(window) is { } put)
         {
-            return put.Place;
+            return put;
         }
 
         var bounds = Placement.BoundsOf(window);
@@ -53,11 +69,41 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// The smallest a window docks at. A classic skin's playlist has no smallest size of its own, so it gets one
-    /// here; a window that's smaller than that already keeps the size it is.
+    /// The smallest a window docks at. A classic skin's playlist sets no smallest size on its window, so it's the
+    /// smallest its frame can be drawn, at the skin's size; a window that's smaller than its smallest already keeps
+    /// the size it is.
     /// </summary>
-    private static Size SmallestOf(Window window, TileRect at) => new(
-        Math.Min(Math.Max(window.MinWidth, 200), at.Width), Math.Min(Math.Max(window.MinHeight, 116), at.Height));
+    private static Size SmallestOf(Window window, TileRect at)
+    {
+        var smallest = window is QueueWindow { ClassicSmallest: { } classic }
+            ? classic
+            : new Size(Math.Max(window.MinWidth, 200), Math.Max(window.MinHeight, 116));
+        return new Size(Math.Min(smallest.Width, at.Width), Math.Min(smallest.Height, at.Height));
+    }
+
+    /// <summary>
+    /// Whether a remembered place is on another screen than the player's (its middle is off the player's screen). A
+    /// window left there goes back there: Lucent only docks windows on the player's own screen.
+    /// </summary>
+    private bool OnAnotherScreen(WindowBounds saved)
+    {
+        var area = Placement.WorkArea(this);
+        var (x, y) = (saved.Left + saved.Width / 2, saved.Top + saved.Height / 2);
+        return x < area.Left || x > area.Right || y < area.Top || y > area.Bottom;
+    }
+
+    /// <summary>
+    /// D and Reset to default layout put every window back together: after them no window counts as put somewhere by
+    /// hand, the closed ones included, so each opens docked again.
+    /// </summary>
+    private void ForgetPlacedByHand()
+    {
+        _movedByHand.Clear();
+        foreach (var place in _settings.Windows.Values)
+        {
+            place.ByHand = false;
+        }
+    }
 
     private DockedWindow DockedOf(string name, Window window)
     {
@@ -107,14 +153,16 @@ public partial class MainWindow
     /// <summary>
     /// Docks a window that's opening (or docking again) onto the player's block, where DockedBlock puts it, moving
     /// or resizing the windows that make room for it. False, with nothing moved, when it isn't for this to place:
-    /// Lucent is a single window or full screen, the window is locked, it's one that's never docked this way (the
-    /// radio, an editor), or there's nowhere against the block it fits on this screen.
+    /// Lucent is a single window or full screen, the window is locked, maximized or full screen itself (it opens as
+    /// it was), it's one that's never docked this way (the radio, an editor), or there's nowhere against the block it
+    /// fits on this screen.
     /// </summary>
     /// <param name="stillToCome">Windows that will dock after it, so where they are now doesn't count as taken.</param>
     private bool DockIntoBlock(Window window, IReadOnlyCollection<Window>? stillToCome = null)
     {
         DockedLast = false;
-        if (!DocksOneByOne || WindowLocks.Holds(window)
+        if (!DocksOneByOne || WindowLocks.Holds(window) || window.WindowState != WindowState.Normal
+            || window == _visuals && _visuals.IsFullscreen
             || TileKindOf(window) is not { } kind || kind is TileKind.Player or TileKind.Radio or TileKind.Editor)
         {
             return false;
@@ -148,9 +196,10 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// A docked window has closed (or is closing): the windows of the block that take up the room it leaves do so
-    /// (DockedBlock.Close), so the block stays one clean shape. Nothing happens for a window that was on its own or
-    /// locked, or the equalizer, which the windows under it see to (CloseEqualizerGap).
+    /// A docked window has closed (or is closing): the windows of the block that take up the room it leaves do so,
+    /// and any that were docked through it move over to the block (DockedBlock.Close), so the block stays one clean
+    /// shape. Nothing happens for a window that was on its own or locked, or the equalizer, which the windows under it
+    /// see to (CloseEqualizerGap).
     /// </summary>
     /// <returns>Whether any window moved or changed size.</returns>
     private bool LeaveBlock(Window window)
@@ -287,8 +336,12 @@ public partial class MainWindow
     /// <summary>For the layout check: remembers where every window is, <paramref name="byHand"/> as one the user has just dragged there.</summary>
     internal void RememberPlaces(Window? byHand)
     {
-        _movedByHand = byHand;
+        if (byHand is not null)
+        {
+            _movedByHand.Add(byHand);
+        }
+
         SavePlacements();
-        _movedByHand = null;
+        _movedByHand.Clear();
     }
 }

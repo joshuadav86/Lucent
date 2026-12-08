@@ -8,9 +8,10 @@ namespace Lucent;
 // Where the windows around the player go back to. As Lucent starts, they all go back exactly as they
 // were. Later, a window that opens docks onto the player's block wherever the player is by then
 // (MainWindow.Docking.cs), unless it was put somewhere by hand, apart from the block: dragged or resized
-// there, or placed there by a saved layout. Then it goes back to that spot. A locked window always goes
-// back to its spot, and nothing else moves it (WindowLocks). With the windows linked, every window moves
-// with the player, docked or not.
+// there, swapped there, placed there by a saved layout, or left on another screen than the player's. Then
+// it goes back to that spot, until D or Reset to default layout puts everything back together. A locked
+// window always goes back to its spot, and nothing else moves it (WindowLocks). With the windows linked,
+// every window moves with the player, docked or not.
 public partial class MainWindow
 {
     private void SetUpWindowPlaces()
@@ -36,13 +37,15 @@ public partial class MainWindow
     /// Puts a window back where it was left, if it was put there by hand, apart from the player's block,
     /// or it's locked there, or Lucent is just starting (when everything goes back as it was). Returns
     /// false when it should dock to the player instead: it was docked, Lucent left it where it was (not
-    /// the user), or it's never been placed.
+    /// the user), or it's never been placed. A place on another screen than the player's counts as put
+    /// there by hand: Lucent only docks windows on the player's own screen, and places remembered before
+    /// they said whose doing they were must still keep a window on its second screen.
     /// </summary>
     /// <param name="evenDocked">Back where it was whatever put it there (leaving single window, which puts the player back too).</param>
     private bool OpenWhereLeft(Window window, bool evenDocked = false)
     {
         if (WindowLocks.NameOf(window) is not { } name || Saved(name) is not { } saved
-            || !(saved.ByHand && !saved.Docked) && !_openingWindows && !evenDocked && !WindowLocks.IsLocked(window))
+            || !((saved.ByHand || OnAnotherScreen(saved)) && !saved.Docked) && !_openingWindows && !evenDocked && !WindowLocks.IsLocked(window))
         {
             return false;
         }
@@ -142,6 +145,7 @@ public partial class MainWindow
 
         // They're all laid out together below, so the ones that open and close here aren't docked one at a time.
         _placingLayout = true;
+        ForgetPlacedByHand();
 
         foreach (var window in Application.Current.Windows.Cast<Window>().ToList())
         {

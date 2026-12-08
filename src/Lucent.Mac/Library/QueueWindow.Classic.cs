@@ -32,6 +32,11 @@ public partial class QueueWindow
     /// <summary>True while the queue shows in a classic skin.</summary>
     public bool IsClassic => _classicOn;
 
+    /// <summary>The smallest a classic skin's playlist can be drawn, at the skin's size on the screen; null as Lucent's own.</summary>
+    public Size? ClassicSmallest => _classicOn && _classicView is { } view
+        ? new Size(ClassicPlaylistFrame.MinWidth * view.Scale, ClassicPlaylistFrame.MinHeight * view.Scale)
+        : null;
+
     /// <summary>Shows the queue in a classic skin's playlist, or as Lucent's own with null.</summary>
     public void SetClassicSkin(ClassicSkin? skin, double zoom)
     {

@@ -77,11 +77,13 @@ public partial class MainWindow : Window
         _libraryWindow = new LibraryWindow();
 
         _snapper = new WindowSnapper(this);
-        _snapper.MovedByHand += window => _movedByHand = window;
+        _snapper.MovedByHand += window => _movedByHand.Add(window);
+        // Dropped on another window, the two change places: that one was put where it is by hand as well.
+        _snapper.Swapped += (dragged, other) => _movedByHand.UnionWith(new[] { dragged, other });
         _snapper.MoveFinished += (_, _) =>
         {
             SavePlacements();
-            _movedByHand = null;
+            _movedByHand.Clear();
         };
         _snapper.MoveFinished += (_, _) => OnPlayerResizeFinished();
         _snapper.PlayerShape = PlayerShape;
@@ -474,9 +476,13 @@ public partial class MainWindow : Window
         var candidates = new Window?[] { EqualizerWindow.Current, _queue, _libraryWindow, _visuals, ArtworkWindow.Current, AnalyzerWindow.Current, VideoWindow.Current }
             .OfType<Window>().OrderBy(window => window.IsVisible ? 0 : 1).ToList();
         var column = new List<Window>();
+        // The artwork, the analyzer and the video only when they're no wider than the player (docked under it): one that
+        // runs on under the windows beside the player isn't the column's to move, or it would be moved over them.
+        bool InColumn(Window window) => window is ArtworkWindow or AnalyzerWindow or VideoWindow
+            ? window.Left > Left - 2 && window.Left + SizeOf(window).Width < Left + ActualWidth + 2
+            : window.Left < Left + ActualWidth - 2 && window.Left + SizeOf(window).Width > Left + 2;
         while (candidates.FirstOrDefault(window => !column.Contains(window) && window.WindowState == WindowState.Normal
-                   && !WindowLocks.IsLocked(window) && Math.Abs(window.Top - edge) < 2
-                   && window.Left < Left + ActualWidth - 2 && window.Left + SizeOf(window).Width > Left + 2) is { } next)
+                   && !WindowLocks.IsLocked(window) && Math.Abs(window.Top - edge) < 2 && InColumn(window)) is { } next)
         {
             column.Add(next);
             edge = next.Top + SizeOf(next).Height;
@@ -939,6 +945,7 @@ public partial class MainWindow : Window
         LeaveLucentFullScreen(putBack: false);
         RestoreAllWindows();
         ArrangeFirstTime();
+        ForgetPlacedByHand();
         SavePlacements();
         // Once the arranged windows have their new sizes, so the spots beside them are worked out from where they are now.
         Dispatcher.InvokeAsync(RedockSmallWindows, DispatcherPriority.Background);
@@ -1108,8 +1115,16 @@ public partial class MainWindow : Window
             : window.RestoreBounds;
         if (!bounds.IsEmpty)
         {
-            var isDocked = window != this && docked.Any(rect => Touches(rect, bounds));
-            var wasByHand = _settings.Windows.TryGetValue(name, out var before) && before.ByHand;
+            // A window that's just been docked may not be the size it's been given yet: the place it was put counts.
+            if (window.WindowState == WindowState.Normal && JustPut(window) is { } put)
+            {
+                bounds = new Rect(put.Left, put.Top, put.Width, put.Height);
+            }
+
+            // A closed window keeps what it had: the block can change shape round the place it left, which says nothing about it.
+            var before = _settings.Windows.TryGetValue(name, out var kept) && !window.IsVisible ? kept : null;
+            var isDocked = before?.Docked ?? (window != this && docked.Any(rect => Touches(rect, bounds)));
+            var wasByHand = kept is { ByHand: true };
             _settings.Windows[name] = new WindowBounds
             {
                 Left = bounds.Left,
@@ -1117,8 +1132,8 @@ public partial class MainWindow : Window
                 Width = bounds.Width,
                 Height = bounds.Height,
                 Docked = isDocked,
-                // Put there by hand for as long as it stays apart from the player's block. A closed window keeps what it had.
-                ByHand = window != this && (window.IsVisible ? !isDocked && (wasByHand || window == _movedByHand) : wasByHand),
+                // Put there by hand for as long as it stays apart from the player's block.
+                ByHand = window != this && (window.IsVisible ? !isDocked && (wasByHand || _movedByHand.Contains(window)) : wasByHand),
             };
         }
     }
@@ -1404,14 +1419,20 @@ public partial class MainWindow : Window
         _settings.ShowQueue = _queue.IsVisible;
         _settings.ShowLibrary = _libraryWindow.IsVisible;
         UpdateWindowToggles();
-        if (!window.IsVisible)
-        {
-            // The windows docked round it take up the room it leaves.
-            LeaveBlock(window);
-        }
-
         SavePlacements();
         AlignBesidePlayerSoon();
+    }
+
+    /// <summary>
+    /// The visuals, the queue or the library has been closed (hidden by Lucent, not by Windows as the player's
+    /// minimized): the windows docked round it take up the room it leaves, and their new places are remembered.
+    /// </summary>
+    internal void OnToolWindowClosed(ToolWindow window)
+    {
+        if (!IsShuttingDown && !_openingWindows && LeaveBlock(window))
+        {
+            SavePlacements();
+        }
     }
 
     private void UpdateWindowToggles()

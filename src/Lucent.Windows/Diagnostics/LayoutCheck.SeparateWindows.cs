@@ -9,10 +9,12 @@ namespace Lucent;
 /// floating off to the side or over another window). From the player, the equalizer, and the visuals laid out
 /// together, the queue, the library, the artwork, and the analyzer open one at a time: each is shown, on the screen,
 /// over no other window, and attached to the others, and the windows still end flush, one clean block. The analyzer
-/// and the queue then close (the windows beside them take the room back, still flush) and the queue opens again. A
-/// window Lucent left on its own docks again the next time it opens; one the user put somewhere by hand opens there
-/// again. On a screen too small for every window to dock (DockedBlock finds no place), the ones that can't are let
-/// off, and so is ending flush from then on; a full HD screen at 100% has room for them all. The Mac app checks the same.
+/// and the queue then close (the windows beside them take the room back, still flush) and the queue opens again. The
+/// player's minimized and brought back: every window is where it was (Windows hides the player's windows by itself
+/// meanwhile, which mustn't count as closing them). A window Lucent left on its own docks again the next time it
+/// opens; one the user put somewhere by hand opens there again. On a screen too small for every window to dock
+/// (DockedBlock finds no place), the ones that can't are let off, and so is ending flush from then on; a screen of
+/// 1900 by 950 or more has room for them all. The Mac app checks the same.
 /// </summary>
 public partial class MainWindow
 {
@@ -44,7 +46,7 @@ public partial class MainWindow
         ArrangeAll();
         await Task.Delay(TimeSpan.FromSeconds(2));
         var screen = ScreenArea.Of(this);
-        var roomy = screen.Width >= 1900 && screen.Height >= 1000;
+        var roomy = screen.Width >= 1900 && screen.Height >= 950;
         lines.Add($"{label}: to start with, on a screen of {Describe(screen)}: {DescribeAll(PlacesNow())}");
 
         // Each opens docked onto the player's block.
@@ -54,7 +56,7 @@ public partial class MainWindow
             ToggleWindowOf(kind);
             var docked = DockedLast;
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
-            lines.AddRange(SeparateWindowLines($"{label}: the {NameOfKind(kind)} opens", OpenWindow(kind), docked, roomy, flush &= docked));
+            lines.AddRange(SeparateWindowLines($"{label}: the {NameOfKind(kind)} opens", OpenWindow(kind), opens: true, docked, roomy, flush &= docked));
         }
 
         // The analyzer closes, then the queue: the windows beside each take its room back.
@@ -64,14 +66,29 @@ public partial class MainWindow
             {
                 ToggleWindowOf(kind);
                 await Task.Delay(TimeSpan.FromMilliseconds(1500));
-                lines.AddRange(SeparateWindowLines($"{label}: the {NameOfKind(kind)} closes", null, docked: true, roomy, flush));
+                lines.AddRange(SeparateWindowLines($"{label}: the {NameOfKind(kind)} closes", null, opens: false, docked: true, roomy, flush));
             }
         }
 
         ToggleWindowOf(TileKind.Queue);
         var again = DockedLast;
         await Task.Delay(TimeSpan.FromMilliseconds(1500));
-        lines.AddRange(SeparateWindowLines($"{label}: the queue opens again", OpenWindow(TileKind.Queue), again, roomy, flush &= again));
+        lines.AddRange(SeparateWindowLines($"{label}: the queue opens again", OpenWindow(TileKind.Queue), opens: true, again, roomy, flush &= again));
+
+        // The player minimized and back again. Windows hides the windows that belong to it by itself meanwhile, which
+        // isn't closing them: nothing's re-arranged, and they're all where they were.
+        var before = PlacesNow().Where(entry => !entry.Value.IsEmpty).ToList();
+        WindowState = WindowState.Minimized;
+        await Task.Delay(TimeSpan.FromMilliseconds(1500));
+        var minimized = WindowState == WindowState.Minimized;
+        WindowState = WindowState.Normal;
+        await Task.Delay(TimeSpan.FromMilliseconds(2000));
+        var after = PlacesNow();
+        var moved = before.Where(entry => !after.TryGetValue(entry.Key, out var now) || !Near(now, entry.Value, 4, 4))
+            .Select(entry => $"the {NameFor(entry.Key)} was at {Describe(entry.Value)} and is {(after.TryGetValue(entry.Key, out var now) && !now.IsEmpty ? "at " + Describe(now) : "not shown")}")
+            .ToList();
+        lines.Add($"{(minimized && moved.Count == 0 ? "ok" : "MISMATCH")} {label}: the player {(minimized ? "minimized" : "wouldn't minimize")} and back again, "
+            + (moved.Count == 0 ? $"all {before.Count} windows where they were" : string.Join("; ", moved)));
 
         // A window Lucent left on its own (not the user) docks again the next time it opens.
         if (OpenWindow(TileKind.Library) is { } library && SpotApart(260, 250) is { } aside)
@@ -86,7 +103,7 @@ public partial class MainWindow
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
             var now = OnScreen(library);
             lines.Add($"{(!Near(now, aside, 4, 4) ? "ok" : "MISMATCH")} {label}: the library, left on its own at {Describe(aside)} (not by hand), opens again at {Describe(now)}");
-            lines.AddRange(SeparateWindowLines($"{label}: the library docks again", library, docked, roomy, flush &= docked));
+            lines.AddRange(SeparateWindowLines($"{label}: the library docks again", library, opens: true, docked, roomy, flush &= docked));
         }
 
         // One the user put somewhere by hand opens there again.
@@ -122,12 +139,13 @@ public partial class MainWindow
     /// block) every window is on the screen, none is over another, the one that opened is against another, and they
     /// end flush. A window DockedBlock had no room for is only a mismatch on a roomy screen.
     /// </summary>
-    private List<string> SeparateWindowLines(string name, Window? opened, bool docked, bool roomy, bool flush)
+    /// <param name="opens">A window was meant to open (so none to show for it is a mismatch), not close.</param>
+    private List<string> SeparateWindowLines(string name, Window? opened, bool opens, bool docked, bool roomy, bool flush)
     {
         var lines = new List<string>();
         var places = PlacesNow();
         lines.Add($"{name}: {DescribeAll(places)}");
-        if (opened is not null && (!places.TryGetValue(opened, out var at) || at.IsEmpty))
+        if (opens && (opened is null || !places.TryGetValue(opened, out var at) || at.IsEmpty))
         {
             lines.Add($"MISMATCH {name}: it isn't shown");
             return lines;

@@ -22,7 +22,8 @@ public sealed record DockedWindow(string Key, TileKind Kind, TileRect At, double
 /// or shorter, down to its smallest.</item>
 /// </list>
 /// Windows that aren't part of the block (left on their own, or locked) are never moved, and nothing is put over them.
-/// <see cref="Close"/> is the other way round: the neighbour a window took its room from takes it back.
+/// <see cref="Close"/> is the other way round: the neighbours a window took its room from take it back, and the
+/// windows that were docked through it move over to the block.
 /// Shared by both apps so they dock the same; tools/LayoutCheck checks it.
 /// </summary>
 public static class DockedBlock
@@ -176,61 +177,112 @@ public static class DockedBlock
 
     /// <summary>
     /// As a docked window closes, the windows of the <paramref name="block"/> that take up the room it leaves, and where
-    /// they go, so the block stays one clean rectangle: the window over it that's just as wide grows down over it (the
-    /// one it took its height from as it opened), or else the one beside it that's just as tall, or the one under it.
-    /// If none can and it was the bottom of its column (the queue under the equalizer, say), the windows beside the
+    /// they go, so the block stays one clean rectangle with every window still joined to it:
+    /// <list type="bullet">
+    /// <item>A whole side of the block (the library down its left, say), or a strip right across it: nothing changes
+    /// size. The block is a clean rectangle without it, once any windows on the far side of it from the player have
+    /// moved over to close the space.</item>
+    /// <item>Otherwise the window over it that's just as wide grows down over it (the one it took its height from as it
+    /// opened), or else the one beside it that's just as tall, or the one under it; or else the windows along one whole
+    /// edge of it, when together they're exactly as long as that edge (two side by side under the visuals, say), each
+    /// growing over its own part.</item>
+    /// <item>If it was alone down one side of the block but for windows that run on past it under or over it (a window
+    /// right across the block's bottom, say), they draw back to where it ended, and the block's that much narrower.</item>
+    /// <item>If none can and it was the bottom of its column (the queue under the equalizer, say), the windows beside the
     /// column that ended where it did end where the column does now: in a stack, the windows share the change by
     /// their heights (each down to its smallest), as when the column's bottom moves for any other reason. If they
-    /// can't all give up that much, they come up as far as they all can and end level with each other. A window
-    /// right under the player is the exception: with nothing left under the player there's no column to end level
-    /// with, and the windows beside it would be squeezed to strips, so they keep their size.
+    /// can't all give up that much, they stay as they are rather than be squeezed to their smallest and still not end
+    /// level: the space is the first place the next window to open goes. A window right under the player is the
+    /// exception: with nothing left under the player there's no column to end level with, and the windows beside it
+    /// would be squeezed to strips, so they keep their size.</item>
+    /// <item>A space that's boxed in (on each side of it there's nothing, a window that sizes itself, or one that runs
+    /// on past its corner) stays free the same way.</item>
+    /// <item>Windows that were joined to the block only through the one that closed move straight over to the block, as
+    /// they are, until they touch it.</item>
+    /// </list>
     /// </summary>
     /// <param name="block">The player and the unlocked windows docked to it, the closing one among them.</param>
     /// <param name="closing">The key of the window that's closing.</param>
-    /// <param name="apart">Every other window that's shown: nothing grows over these.</param>
+    /// <param name="apart">Every other window that's shown: nothing grows or moves over these.</param>
     public static Dictionary<string, TileRect> Close(IReadOnlyList<DockedWindow> block, string closing, IReadOnlyList<TileRect> apart)
     {
-        var changes = new Dictionary<string, TileRect>();
         var gone = block.FirstOrDefault(window => window.Key == closing);
         if (gone is null || gone.Kind == TileKind.Player)
+        {
+            return new();
+        }
+
+        var rest = block.Where(window => window.Key != closing).ToList();
+        var changes = Filled(block, gone, rest, apart);
+        var after = rest.Select(window => changes.TryGetValue(window.Key, out var place) ? window with { At = place } : window).ToList();
+        Rejoin(after, apart, changes);
+        return changes;
+    }
+
+    /// <summary>The windows that grow, or come up, into the room <paramref name="gone"/> leaves, for <see cref="Close"/>.</summary>
+    private static Dictionary<string, TileRect> Filled(IReadOnlyList<DockedWindow> block, DockedWindow gone, List<DockedWindow> rest, IReadOnlyList<TileRect> apart)
+    {
+        var changes = new Dictionary<string, TileRect>();
+        var hole = gone.At;
+        var (blockLeft, blockTop) = (block.Min(window => window.At.Left), block.Min(window => window.At.Top));
+        var (blockRight, bottom) = (block.Max(window => window.At.Right), block.Max(window => window.At.Bottom));
+        if (Math.Abs(hole.Top - blockTop) < Near && Math.Abs(hole.Bottom - bottom) < Near
+            || Math.Abs(hole.Left - blockLeft) < Near && Math.Abs(hole.Right - blockRight) < Near)
         {
             return changes;
         }
 
-        var hole = gone.At;
-        var rest = block.Where(window => window.Key != closing).ToList();
-        bool SameSpan(double from, double to, double otherFrom, double otherTo) => Math.Abs(from - otherFrom) < Near && Math.Abs(to - otherTo) < Near;
-
-        // The neighbour that shares one whole edge with it takes its place: over it, then beside it, then under it.
-        var over = rest.FirstOrDefault(window => !window.FixedSize && Math.Abs(window.At.Bottom - hole.Top) < Near && SameSpan(window.At.Left, window.At.Right, hole.Left, hole.Right));
-        var left = rest.FirstOrDefault(window => !window.FixedSize && Math.Abs(window.At.Right - hole.Left) < Near && SameSpan(window.At.Top, window.At.Bottom, hole.Top, hole.Bottom));
-        var right = rest.FirstOrDefault(window => !window.FixedSize && Math.Abs(window.At.Left - hole.Right) < Near && SameSpan(window.At.Top, window.At.Bottom, hole.Top, hole.Bottom));
-        var under = rest.FirstOrDefault(window => !window.FixedSize && Math.Abs(window.At.Top - hole.Bottom) < Near && SameSpan(window.At.Left, window.At.Right, hole.Left, hole.Right));
-        if (over is not null)
+        // The windows against one edge of it, if none sizes itself or runs past the edge's ends and together they're as long as it.
+        List<DockedWindow> Along(Func<TileRect, bool> against, Func<TileRect, (double From, double To)> span, double from, double to)
         {
-            changes[over.Key] = over.At with { Height = hole.Bottom - over.At.Top };
-        }
-        else if (left is not null)
-        {
-            changes[left.Key] = left.At with { Width = hole.Right - left.At.Left };
-        }
-        else if (right is not null)
-        {
-            changes[right.Key] = right.At with { Left = hole.Left, Width = right.At.Right - hole.Left };
-        }
-        else if (under is not null)
-        {
-            changes[under.Key] = under.At with { Top = hole.Top, Height = under.At.Bottom - hole.Top };
+            var along = rest.Where(window => against(window.At) && Math.Min(span(window.At).To, to) - Math.Max(span(window.At).From, from) > Near).ToList();
+            var whole = along.Count > 0
+                && along.All(window => !window.FixedSize && span(window.At).From > from - Near && span(window.At).To < to + Near)
+                && along.Sum(window => span(window.At).To - span(window.At).From) > to - from - Near * along.Count;
+            return whole ? along : new List<DockedWindow>();
         }
 
-        if (changes.Count > 0)
+        (double, double) Across(TileRect rect) => (rect.Left, rect.Right);
+        (double, double) Down(TileRect rect) => (rect.Top, rect.Bottom);
+        var over = Along(rect => Math.Abs(rect.Bottom - hole.Top) < Near, Across, hole.Left, hole.Right);
+        var left = Along(rect => Math.Abs(rect.Right - hole.Left) < Near, Down, hole.Top, hole.Bottom);
+        var right = Along(rect => Math.Abs(rect.Left - hole.Right) < Near, Down, hole.Top, hole.Bottom);
+        var under = Along(rect => Math.Abs(rect.Top - hole.Bottom) < Near, Across, hole.Left, hole.Right);
+
+        // One neighbour with the whole edge to itself first (over it, then beside it, then under it), then several along an edge.
+        var sides = new[] { over, left, right, under };
+        var taking = sides.FirstOrDefault(side => side.Count == 1) ?? sides.FirstOrDefault(side => side.Count > 1);
+        if (taking is not null)
         {
+            foreach (var window in taking)
+            {
+                changes[window.Key] = taking == over ? window.At with { Height = hole.Bottom - window.At.Top }
+                    : taking == left ? window.At with { Width = hole.Right - window.At.Left }
+                    : taking == right ? window.At with { Left = hole.Left, Width = window.At.Right - hole.Left }
+                    : window.At with { Top = hole.Top, Height = window.At.Bottom - hole.Top };
+            }
+
             return changes.Values.Any(place => apart.Any(other => other.Overlaps(place))) ? new() : changes;
+        }
+
+        // Alone down one side of the block, but for windows that run across under or over it into the rest of the block
+        // (one right across the block's bottom, say): they draw back out of that side, and the block's that much narrower.
+        var (atLeft, atRight) = (Math.Abs(hole.Left - blockLeft) < Near, Math.Abs(hole.Right - blockRight) < Near);
+        var across = rest.Where(window => Spans(window.At, hole) > Near).ToList();
+        if (atLeft != atRight && across.Count > 0 && across.All(window => !window.FixedSize && window.At.Width - hole.Width >= window.MinWidth - 0.5
+                && (atLeft ? Math.Abs(window.At.Left - hole.Left) < Near && window.At.Right > hole.Right + Near
+                    : Math.Abs(window.At.Right - hole.Right) < Near && window.At.Left < hole.Left - Near)))
+        {
+            foreach (var window in across)
+            {
+                changes[window.Key] = atLeft ? window.At with { Left = hole.Right, Width = window.At.Right - hole.Right } : window.At with { Width = hole.Left - window.At.Left };
+            }
+
+            return changes;
         }
 
         // The bottom of its column, with nothing to take its place: the rest of the block's bottom edge comes up to
         // where the column ends now.
-        var bottom = block.Max(window => window.At.Bottom);
         var rests = rest.Any(window => Math.Abs(window.At.Bottom - hole.Top) < Near && Spans(window.At, hole) > Near);
         var covered = rest.Any(window => Math.Abs(window.At.Top - hole.Bottom) < Near && Spans(window.At, hole) > Near);
         var player = block.FirstOrDefault(window => window.Kind == TileKind.Player);
@@ -242,7 +294,88 @@ public static class DockedBlock
 
         var places = rest.ToDictionary(window => window.Key, window => window.At);
         var sizes = rest.ToDictionary(window => window.Key, window => window);
-        return MoveBottom(places, sizes, bottom, hole.Top, hole) ? Changed(places, sizes) : new();
+        return MoveBottom(places, sizes, bottom, hole.Top, hole, allTheWay: true) ? Changed(places, sizes) : new();
+    }
+
+    /// <summary>
+    /// The windows of <paramref name="after"/> that are no longer joined to the player's block (the window they were
+    /// docked through has closed) move straight over to it, together and as they are, the shortest way that brings one
+    /// of them against it; into <paramref name="changes"/>. They stay where they are if that would put one over a window.
+    /// </summary>
+    private static void Rejoin(List<DockedWindow> after, IReadOnlyList<TileRect> apart, Dictionary<string, TileRect> changes)
+    {
+        for (var round = 0; round < after.Count; round++)
+        {
+            var player = after.FirstOrDefault(window => window.Kind == TileKind.Player);
+            if (player is null)
+            {
+                return;
+            }
+
+            var joined = Chain(after, player);
+            var loose = after.Where(window => !joined.Contains(window)).ToList();
+            if (loose.Count == 0)
+            {
+                return;
+            }
+
+            var part = Chain(loose, loose[0]);
+            var (dx, dy, distance) = (0.0, 0.0, double.PositiveInfinity);
+            foreach (var window in part)
+            {
+                foreach (var other in joined)
+                {
+                    var level = SpansDown(window.At, other.At) > Near;
+                    var inLine = Spans(window.At, other.At) > Near;
+                    var ways = new (bool Faces, double Gap, double X, double Y)[]
+                    {
+                        (level, window.At.Left - other.At.Right, -1, 0),
+                        (level, other.At.Left - window.At.Right, 1, 0),
+                        (inLine, window.At.Top - other.At.Bottom, 0, -1),
+                        (inLine, other.At.Top - window.At.Bottom, 0, 1),
+                    };
+                    foreach (var (faces, gap, x, y) in ways)
+                    {
+                        if (faces && gap > -0.5 && gap < distance)
+                        {
+                            (dx, dy, distance) = (x * gap, y * gap, gap);
+                        }
+                    }
+                }
+            }
+
+            if (double.IsInfinity(distance))
+            {
+                return;
+            }
+
+            var moved = part.ToDictionary(window => window.Key, window => window.At with { Left = window.At.Left + dx, Top = window.At.Top + dy });
+            if (moved.Values.Any(place => apart.Any(other => other.Overlaps(place)) || joined.Any(other => other.At.Overlaps(place))))
+            {
+                return;
+            }
+
+            for (var index = 0; index < after.Count; index++)
+            {
+                if (moved.TryGetValue(after[index].Key, out var place))
+                {
+                    after[index] = after[index] with { At = place };
+                    changes[after[index].Key] = place;
+                }
+            }
+        }
+    }
+
+    /// <summary>The windows of <paramref name="windows"/> joined to <paramref name="from"/>, edge to edge, one through another; it among them.</summary>
+    private static List<DockedWindow> Chain(IReadOnlyList<DockedWindow> windows, DockedWindow from)
+    {
+        var chain = new List<DockedWindow> { from };
+        for (var index = 0; index < chain.Count; index++)
+        {
+            chain.AddRange(windows.Where(window => !chain.Contains(window) && Touches(chain[index].At, window.At)).ToList());
+        }
+
+        return chain;
     }
 
     private static Dictionary<string, TileRect> Changed(Dictionary<string, TileRect> places, Dictionary<string, DockedWindow> windows) =>
@@ -264,10 +397,10 @@ public static class DockedBlock
     /// share the change by their heights, so they keep their proportions; getting shorter, a row stops at its smallest
     /// and the others give up the rest. Moving up, the edge only goes as far as every group can give up (they all end
     /// level with each other, and the column stops short of them). False, with nothing changed, if a group can't take
-    /// the change at all (its windows size themselves).
+    /// the change at all (its windows size themselves), or, with <paramref name="allTheWay"/>, can't take all of it.
     /// </summary>
     private static bool MoveBottom(Dictionary<string, TileRect> places, IReadOnlyDictionary<string, DockedWindow> windows,
-        double was, double now, TileRect beside)
+        double was, double now, TileRect beside, bool allTheWay = false)
     {
         if (Math.Abs(now - was) < 0.5)
         {
@@ -290,7 +423,13 @@ public static class DockedBlock
         if (by < 0 && moving.Count > 0)
         {
             // No further up than the group with the least to spare can come.
-            by = -Math.Min(-by, moving.Min(group => group.Spare()));
+            var spare = moving.Min(group => group.Spare());
+            if (allTheWay && spare < -by - 0.5)
+            {
+                return false;
+            }
+
+            by = -Math.Min(-by, spare);
         }
 
         if (Math.Abs(by) < 0.5)
@@ -485,6 +624,7 @@ public static class DockedBlock
             {
                 case TileKind.Queue:
                     yield return UnderColumn();
+                    yield return UnderColumnEnd();
                     yield return visuals is null ? null : BesideRowUnder(visuals);
                     yield return visuals is null ? null : Under(visuals);
                     yield return Strip(Side.Bottom);
@@ -497,6 +637,7 @@ public static class DockedBlock
                     yield return Strip(Side.Left);
                     yield return Strip(Side.Right);
                     yield return UnderColumn();
+                    yield return UnderColumnEnd();
                     yield return Strip(Side.Bottom);
                     break;
                 case TileKind.Visuals:
@@ -506,10 +647,18 @@ public static class DockedBlock
                     yield return Strip(Side.Right);
                     yield return Strip(Side.Left);
                     yield return Strip(Side.Bottom);
+                    // No room for a side of their own: over the biggest window beside the player's column (the one that
+                    // grew into their place as they closed), never under it.
+                    foreach (var beside in _windows.Values.Where(window => Spans(window.At, _player.At) <= Near).OrderByDescending(window => window.At.Area))
+                    {
+                        yield return Over(beside);
+                    }
+
                     break;
                 case TileKind.Artwork:
                     yield return library is null ? null : Under(library);
                     yield return UnderColumn();
+                    yield return UnderColumnEnd();
                     yield return Strip(Side.Right);
                     yield return Strip(Side.Left);
                     yield return visuals is null ? null : Under(visuals);
@@ -518,7 +667,11 @@ public static class DockedBlock
                 default:
                     yield return visuals is null ? null : BesideRowUnder(visuals);
                     yield return visuals is null ? null : Under(visuals);
+                    // With no visuals to go under, it has their place down the block's right side, unless the block's
+                    // only as tall as the player.
+                    yield return visuals is null && _bounds.Height >= Math.Max(_opening.MinHeight, _player.At.Width * 0.6) - 0.5 ? Strip(Side.Right) : null;
                     yield return UnderColumn();
+                    yield return UnderColumnEnd();
                     yield return Strip(Side.Right);
                     yield return Strip(Side.Bottom);
                     yield return Strip(Side.Left);
@@ -662,6 +815,12 @@ public static class DockedBlock
             return place.Bottom <= _bounds.Bottom + 0.5 || MoveBottom(after, Sized(), _bounds.Bottom, place.Bottom, place) ? after : null;
         }
 
+        /// <summary>
+        /// No room under the player's column (it ends at the bottom of the screen): in the bottom of the room the lowest
+        /// window there has, which gives up the height as in <see cref="Under"/>.
+        /// </summary>
+        private Dictionary<string, TileRect>? UnderColumnEnd() => ColumnEnd().Last is { FixedSize: false } last ? Under(last) : null;
+
         /// <summary>The block's windows and the one that's opening, by key, for the sizes they can go down to.</summary>
         private Dictionary<string, DockedWindow> Sized() => new(_windows)
         {
@@ -747,12 +906,14 @@ public static class DockedBlock
 
         /// <summary>
         /// Beside a window that's already under <paramref name="host"/> (the widest that can spare it), sharing its row:
-        /// that window gives up the width, keeping at least half its own and never less than its smallest.
+        /// that window gives up the width, keeping at least half its own (or all but the least the opening window can
+        /// be, when that's more than half) and never less than its smallest.
         /// </summary>
         /// <param name="squeezed">That window keeps only its smallest width (when there's nowhere else).</param>
         private Dictionary<string, TileRect>? BesideRowUnder(DockedWindow host, bool squeezed = false)
         {
-            double Spare(DockedWindow window) => window.At.Width - Math.Max(window.MinWidth, squeezed ? 0 : window.At.Width * RowHostKeeps);
+            double Spare(DockedWindow window) => window.At.Width
+                - Math.Max(window.MinWidth, squeezed ? 0 : Math.Min(window.At.Width * RowHostKeeps, window.At.Width - _opening.MinWidth));
             var row = _windows.Values
                 .Where(window => !window.FixedSize && window.Kind is not (TileKind.Radio or TileKind.Editor)
                     && Math.Abs(window.At.Top - host.At.Bottom) < Near && window.At.Left >= host.At.Left - Near && window.At.Right <= host.At.Right + Near

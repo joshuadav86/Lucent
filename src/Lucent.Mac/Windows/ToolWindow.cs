@@ -30,6 +30,21 @@ public class ToolWindow : Window
     /// <summary>The name its position is saved under, e.g. "Queue".</summary>
     public string PlacementName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Hides the window, as closing it does, and tells the player, so the windows docked round it take up the room it
+    /// leaves. (On Windows the system hides it by itself too, as the player's minimized, without going through here;
+    /// nothing's re-arranged for that.)
+    /// </summary>
+    public override void Hide()
+    {
+        var wasShown = IsVisible;
+        base.Hide();
+        if (wasShown)
+        {
+            Player?.OnToolWindowClosed(this);
+        }
+    }
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         // Closing only hides it; it goes away for good when the player closes. Avalonia asks a

@@ -36,14 +36,16 @@ With the windows apart, the default is that every window is attached to the play
 
 - every window that docks (equalizer, queue, library, visuals, artwork, analyzer, video) opening with any of the others already open, in any order: it lands against the block with its edges in line with its neighbours', never floating beside the block, over another window, hanging past it, or off the screen;
 - a gap in the block is filled before anything else moves; otherwise the window takes its usual place, and only the windows that have to make room change;
-- every window closing: a neighbour takes the room back, so no hole is left, and opening it again gives the layout it had;
+- every window closing, whichever it is and whatever opened after it: its neighbours take the room back (one, or several along one whole edge), a whole side of the block just goes and the windows beyond it move over, and nothing is left loose from the block; a space is left only where no window can take it (boxed in, or the windows stacked beside the column can't get that short), and then nothing moves at all;
+- the player minimized and brought back: no window moves or changes size for it (Windows hides owned windows itself as the player is minimized, which is not the user closing them; closing goes through `ToolWindow.Hide`);
 - the equalizer opening and closing under the player with one, two, or three windows stacked under it;
 - near each edge of the screen: the block moves over, then the window opens smaller; with the player locked, nothing moves the player;
-- a window the user dragged or resized apart from the block, or that a saved layout placed apart, opens there again (`WindowBounds.ByHand`); a window Lucent itself left apart docks the next time it opens; a window dragged back against the block is docked from then on;
+- a window the user dragged, resized, or swapped apart from the block, or that a saved layout placed apart, opens there again (`WindowBounds.ByHand`), and so does one left on another screen than the player's (places remembered by older versions have no `ByHand`); a window Lucent itself left apart docks the next time it opens; a window dragged back against the block is docked from then on; D and Reset to default layout forget `ByHand` for every window, the closed ones included; a closed window's remembered `Docked` and `ByHand` don't change while it's closed;
+- a window that was closed maximized or full screen (the visuals) opens as it was, not resized into the block;
 - locked windows and windows left on their own are never moved or covered;
 - as Lucent starts, every window goes back exactly where it was, docked or not;
 - the paths where one-at-a-time docking steps aside and must leave things as they were: Lucent full screen (which tiles everything again), a single window (the window becomes a panel), a saved layout or Reset to default layout being put in place, and a screen with no room against the block (the window opens the old way);
-- a classic skin's player, equalizer, and playlist, and the player made bigger;
+- a classic skin's player, equalizer, and playlist (the playlist never docks smaller than its frame can be drawn, 275 by 116 at the skin's size), and the player made bigger;
 - what runs afterwards (`AlignBesidePlayer`, `ShiftColumnUnder`, `FollowColumnBottom`) agrees with where `DockedBlock` put things, and doesn't undo it on the next window that opens.
 
 Any of these that ends with a window floating, overlapping, or overhanging is a risk, even if every single-window path is fine.
