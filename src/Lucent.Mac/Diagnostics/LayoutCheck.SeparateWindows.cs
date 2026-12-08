@@ -78,6 +78,10 @@ internal static partial class LayoutCheck
         }
 
         Doing($"{label}: the queue opens again");
+        // Closing one is what counts as closing it: the queue doesn't open next time.
+        var withoutQueue = main.WouldReopen();
+        lines.Add($"{(!withoutQueue.Contains("queue") ? "ok" : "MISMATCH")} {label}: with the queue closed, open next time: {withoutQueue}");
+
         main.ToggleWindowOf(TileKind.Queue);
         var again = main.DockedLast;
         await Task.Delay(TimeSpan.FromMilliseconds(1500));

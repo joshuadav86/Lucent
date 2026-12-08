@@ -72,6 +72,10 @@ public partial class MainWindow
             }
         }
 
+        // Closing one is what counts as closing it: the queue doesn't open next time.
+        var withoutQueue = WouldReopen();
+        lines.Add($"{(!withoutQueue.Contains("queue") ? "ok" : "MISMATCH")} {label}: with the queue closed, open next time: {withoutQueue}");
+
         ToggleWindowOf(TileKind.Queue);
         var again = DockedLast;
         await Task.Delay(TimeSpan.FromMilliseconds(1500));
