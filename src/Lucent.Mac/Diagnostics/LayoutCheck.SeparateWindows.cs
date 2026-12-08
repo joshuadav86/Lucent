@@ -14,7 +14,8 @@ namespace Lucent.Mac;
 /// equalizer closes (the queue under it takes its room) and opens again, right under the player, still flush, and
 /// every window is back where it was. The
 /// player's minimized and brought back: every window is where it was (on Windows the system hides the player's
-/// windows by itself meanwhile, which mustn't count as closing them). A window Lucent left on its own docks again
+/// windows by itself meanwhile, which mustn't count as closing them, so quitting while minimized still opens them all
+/// next time). A window Lucent left on its own docks again
 /// the next time it opens; one the user put somewhere by hand opens there again. On a screen too small for every
 /// window to dock (DockedBlock finds no place), the ones that can't are let off, and so is ending flush from then on;
 /// a screen of 1900 by 950 or more has room for them all. The Windows app checks the same.
@@ -77,6 +78,10 @@ internal static partial class LayoutCheck
         }
 
         Doing($"{label}: the queue opens again");
+        // Closing one is what counts as closing it: the queue doesn't open next time.
+        var withoutQueue = main.WouldReopen();
+        lines.Add($"{(!withoutQueue.Contains("queue") ? "ok" : "MISMATCH")} {label}: with the queue closed, open next time: {withoutQueue}");
+
         main.ToggleWindowOf(TileKind.Queue);
         var again = main.DockedLast;
         await Task.Delay(TimeSpan.FromMilliseconds(1500));
@@ -111,9 +116,14 @@ internal static partial class LayoutCheck
         // them: nothing's re-arranged, and they're all where they were.
         Doing($"{label}: the player minimized and back again");
         var before = ShownWindows(main);
+        var openBefore = main.OpenNow();
         main.WindowState = WindowState.Minimized;
         await Task.Delay(TimeSpan.FromMilliseconds(2500));
         var minimized = main.WindowState == WindowState.Minimized;
+
+        // Quitting from the Dock now would save them as they are: every one of them still open, for next time.
+        var reopen = main.WouldReopen();
+        lines.Add($"{(reopen == openBefore ? "ok" : "MISMATCH")} {label}: quitting while minimized, open next time: {reopen} (open before minimizing: {openBefore})");
         main.WindowState = WindowState.Normal;
         await Task.Delay(TimeSpan.FromMilliseconds(2500));
         var after = ShownWindows(main);
