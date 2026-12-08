@@ -844,10 +844,13 @@ public sealed class WindowBounds
 
     public double Height { get; set; }
 
-    /// <summary>
-    /// Whether it was docked to the player (or to a window docked to it) when it was left. Opened again
-    /// later, a docked window docks to the player wherever the player is by then; one left on its own
-    /// goes back where it was.
-    /// </summary>
+    /// <summary>Whether it was docked to the player (or to a window docked to it) when it was left.</summary>
     public bool Docked { get; set; }
+
+    /// <summary>
+    /// Whether it was put where it is by hand, apart from the player's block: dragged or resized there, or placed
+    /// there by a saved layout. Opened again later, it goes back there; any other window docks onto the player's
+    /// block, wherever that is by then.
+    /// </summary>
+    public bool ByHand { get; set; }
 }

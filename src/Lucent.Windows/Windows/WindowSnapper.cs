@@ -160,6 +160,12 @@ public sealed class WindowSnapper
     public event EventHandler? MoveFinished;
 
     /// <summary>
+    /// Raised just before <see cref="MoveFinished"/> with the window the user dragged or resized (the windows that
+    /// only came along with it aren't reported), so its place can be remembered as one chosen by hand.
+    /// </summary>
+    public event Action<Window>? MovedByHand;
+
+    /// <summary>
     /// The player's shape (its height over its width), which it keeps while an edge is dragged, since it
     /// scales as a whole. Null while the player can't be resized.
     /// </summary>
@@ -334,11 +340,17 @@ public sealed class WindowSnapper
                     Settle(hwnd, _carried.ToList());
                 }
 
+                var movedByHand = hwnd == _moving ? _windows.FirstOrDefault(window => Handle(window) == hwnd) : null;
                 _moving = IntPtr.Zero;
                 _carried.Clear();
                 _carriedOffsets.Clear();
                 _leftBehind.Clear();
                 _linked.Clear();
+                if (movedByHand is not null)
+                {
+                    MovedByHand?.Invoke(movedByHand);
+                }
+
                 MoveFinished?.Invoke(this, EventArgs.Empty);
                 break;
         }

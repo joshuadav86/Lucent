@@ -48,6 +48,9 @@ using Lucent.Layout;
 //     same ones under the player.
 //     The player and the equalizer then stretched sideways over any empty space beside them leave no empty block
 //     beside either, move nothing else, and with nothing beside the player it runs the whole width.
+//   - separate windows (DockedBlock, checked in DockedBlockCheck.cs): a window that opens docks onto the player's
+//     block, filling a gap in it or taking its usual place with its neighbours making room, so the block stays one
+//     clean rectangle, on the screen, with nothing over anything; and a window that closes gives its room back.
 // Prints each layout, and exits with 1 if anything's wrong.
 var problems = new List<string>();
 var checkedCount = 0;
@@ -155,6 +158,9 @@ CheckDividers();
 CheckFold();
 CheckWiden();
 CheckFirstStartLines();
+// Separate windows: a window that opens docks onto the player's block (DockedBlockCheck.cs).
+checkedCount += DockedBlockCheck.Run(problems, areas,
+    Sets(1.0).SelectMany(set => set.Windows).GroupBy(window => window.Key).Select(group => group.First()).ToList(), Sets(1.0));
 if (carriedLines == 0)
 {
     problems.Add("Single window dividers: no layout let the player's column be moved, between the library and the visuals.");
