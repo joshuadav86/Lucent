@@ -18,8 +18,10 @@ namespace Lucent;
 /// equalizer over it and the windows beside it (nothing ends up over anything, and the equalizer stays as it is);
 /// the queue is pulled a little way off and dropped (it's back where it was), and then left a few pixels off and a
 /// few narrower and nudged (it ends right under the equalizer, at its width). After each, no window is over another.
-/// On a screen under 1900 by 950 the windows don't all fit side by side, so nothing's dragged. The Mac app checks
-/// the same, and tools/LayoutCheck checks the rules themselves on every layout.
+/// On a screen under 1900 by 950 (1080p at 150%, where window places are whole pixels at another scale than Lucent's
+/// units) there's no room for the queue under the equalizer, so it's left out, with what's dragged against it; the line
+/// between the visuals and the analyzer and the player's edge are still dragged, where those windows are laid out
+/// that way. The Mac app checks the same, and tools/LayoutCheck checks the rules themselves on every layout.
 /// </summary>
 public partial class MainWindow
 {
@@ -28,11 +30,7 @@ public partial class MainWindow
         const string label = "edge drags";
         var lines = new List<string>();
         var screen = ScreenArea.Of(this);
-        if (screen.Width < 1900 || screen.Height < 950)
-        {
-            lines.Add($"ok {label}: on a screen of {Describe(screen)} the windows don't all fit side by side, so no edge is dragged");
-            return lines;
-        }
+        var roomy = screen.Width >= 1900 && screen.Height >= 950;
 
         if (InSingleWindow)
         {
@@ -40,9 +38,13 @@ public partial class MainWindow
             await Task.Delay(TimeSpan.FromSeconds(2));
         }
 
-        // The player, the equalizer, the queue, the visuals, and the analyzer, tidied round the player.
-        var toggled = new[] { TileKind.Equalizer, TileKind.Queue, TileKind.Visuals, TileKind.Analyzer }.Where(kind => OpenWindow(kind) is null)
-            .Concat(new[] { TileKind.Library, TileKind.Artwork }.Where(kind => OpenWindow(kind) is not null))
+        // The player, the equalizer, the queue, the visuals, and the analyzer, tidied round the player. On a small
+        // screen the queue has no room under the equalizer, so it stays closed.
+        var open = roomy
+            ? new[] { TileKind.Equalizer, TileKind.Queue, TileKind.Visuals, TileKind.Analyzer }
+            : new[] { TileKind.Equalizer, TileKind.Visuals, TileKind.Analyzer };
+        var toggled = open.Where(kind => OpenWindow(kind) is null)
+            .Concat(new[] { TileKind.Queue, TileKind.Library, TileKind.Artwork }.Where(kind => !open.Contains(kind) && OpenWindow(kind) is not null))
             .ToList();
         foreach (var kind in toggled)
         {
@@ -57,12 +59,17 @@ public partial class MainWindow
         int Pixels(double units) => (int)Math.Round(units * scale);
         lines.Add($"{label}: to start with, on a screen of {Describe(screen)}: {DescribeAll(PlacesNow())}");
 
-        if (OpenWindow(TileKind.Equalizer) is not { } equalizer || OpenWindow(TileKind.Queue) is not { } queue
+        var queue = roomy ? OpenWindow(TileKind.Queue) : null;
+        if (OpenWindow(TileKind.Equalizer) is not { } equalizer || roomy && queue is null
             || OpenWindow(TileKind.Visuals) is not { } visuals || OpenWindow(TileKind.Analyzer) is not { } analyzer)
         {
             lines.Add($"MISMATCH {label}: the equalizer, the queue, the visuals, or the analyzer didn't open");
             return lines;
         }
+
+        // On a small screen a window with no room against the block opens over another, or the windows aren't laid out
+        // as this needs: that part is let off there, and a mismatch only where there's room for them all.
+        string Unmet(string what) => $"{(roomy ? "MISMATCH" : "ok")} {label}: {what}{(roomy ? string.Empty : ", which a screen this small is let off")}";
 
         // ---- The line between two windows, one over the other ----
         var places = PlacesNow();
@@ -71,24 +78,33 @@ public partial class MainWindow
             : ((Window?)null, (Window?)null);
         if (upper is null || lower is null)
         {
-            lines.Add($"MISMATCH {label}: the visuals and the analyzer aren't one over the other, so the line between them can't be dragged");
+            lines.Add(Unmet("the visuals and the analyzer aren't one over the other, so the line between them isn't dragged"));
+        }
+        else if (Math.Max(places[lower].Height - lower.MinHeight, places[upper].Height - upper.MinHeight) < 30)
+        {
+            lines.Add(Unmet("the visuals and the analyzer are both as short as they go, so the line between them isn't dragged"));
         }
         else
         {
-            var name = $"{label}: the line between the {NameFor(upper)} and the {NameFor(lower)} dragged down";
+            // Whichever way there's room for: the window that gets shorter has to have it to give.
+            var lowerRoom = places[lower].Height - lower.MinHeight;
+            var upperRoom = places[upper].Height - upper.MinHeight;
+            var by = lowerRoom >= 30 ? Math.Min(48, lowerRoom) : -Math.Min(48, upperRoom);
+            var name = $"{label}: the line between the {NameFor(upper)} and the {NameFor(lower)} dragged {(by > 0 ? "down" : "up")}";
             var before = PlacesNow();
-            _snapper.DragEdgeForCheck(upper, null, EdgeSide.Bottom, 0, Pixels(48));
+            _snapper.DragEdgeForCheck(upper, null, EdgeSide.Bottom, 0, Pixels(by));
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
             var after = PlacesNow();
             var moved = after[upper].Bottom - before[upper].Bottom;
             lines.Add($"{name}: {DescribeAll(after)}");
-            lines.Add($"{(moved > 20 && Touch(after[lower].Top, after[upper].Bottom) && Touch(after[lower].Bottom, before[lower].Bottom) ? "ok" : "MISMATCH")} {name}: "
+            lines.Add($"{(Math.Abs(moved) > 20 && Touch(after[lower].Top, after[upper].Bottom) && Touch(after[lower].Bottom, before[lower].Bottom) ? "ok" : "MISMATCH")} {name}: "
                 + $"the {NameFor(upper)}'s bottom went from {before[upper].Bottom:0} to {after[upper].Bottom:0}, and the {NameFor(lower)}'s top from {before[lower].Top:0} to {after[lower].Top:0}");
             lines.AddRange(OthersStayed(name, before, after, upper, lower));
             lines.AddRange(NothingOver(name, after));
 
-            name = $"{label}: the line between the {NameFor(upper)} and the {NameFor(lower)} dragged back";
-            _snapper.DragEdgeForCheck(upper, null, EdgeSide.Bottom, 0, -Pixels(moved));
+            // Back by the other window's edge: the line does the same dragged from either side of it.
+            name = $"{label}: the line between the {NameFor(upper)} and the {NameFor(lower)} dragged back, by the {NameFor(lower)}'s top edge";
+            _snapper.DragEdgeForCheck(lower, null, EdgeSide.Top, 0, -Pixels(moved));
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
             var back = PlacesNow();
             // Back within snapping's reach of where it was (it may catch a line of the next column on the way).
@@ -98,16 +114,20 @@ public partial class MainWindow
             lines.AddRange(NothingOver(name, back));
 
             // With Ctrl held, only the dragged window is resized.
-            name = $"{label}: the {NameFor(upper)}'s bottom edge dragged up on its own (Ctrl held)";
             before = PlacesNow();
-            _snapper.DragEdgeForCheck(upper, null, EdgeSide.Bottom, 0, -Pixels(48), alone: true);
-            await Task.Delay(TimeSpan.FromMilliseconds(1500));
-            after = PlacesNow();
-            lines.Add($"{(before[upper].Bottom - after[upper].Bottom > 20 && Near(after[lower], before[lower], 2, 2) ? "ok" : "MISMATCH")} {name}: "
-                + $"its bottom went from {before[upper].Bottom:0} to {after[upper].Bottom:0}, and the {NameFor(lower)} is at {Describe(after[lower])} (it was at {Describe(before[lower])})");
-            lines.AddRange(OthersStayed(name, before, after, upper));
-            _snapper.DragEdgeForCheck(upper, null, EdgeSide.Bottom, 0, Pixels(before[upper].Bottom - after[upper].Bottom), alone: true);
-            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            upperRoom = before[upper].Height - upper.MinHeight;
+            if (upperRoom >= 30)
+            {
+                name = $"{label}: the {NameFor(upper)}'s bottom edge dragged up on its own (Ctrl held)";
+                _snapper.DragEdgeForCheck(upper, null, EdgeSide.Bottom, 0, -Pixels(Math.Min(48, upperRoom)), alone: true);
+                await Task.Delay(TimeSpan.FromMilliseconds(1500));
+                after = PlacesNow();
+                lines.Add($"{(before[upper].Bottom - after[upper].Bottom > 20 && Near(after[lower], before[lower], 2, 2) ? "ok" : "MISMATCH")} {name}: "
+                    + $"its bottom went from {before[upper].Bottom:0} to {after[upper].Bottom:0}, and the {NameFor(lower)} is at {Describe(after[lower])} (it was at {Describe(before[lower])})");
+                lines.AddRange(OthersStayed(name, before, after, upper));
+                _snapper.DragEdgeForCheck(upper, null, EdgeSide.Bottom, 0, Pixels(before[upper].Bottom - after[upper].Bottom), alone: true);
+                await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            }
         }
 
         ArrangeAll();
@@ -115,10 +135,11 @@ public partial class MainWindow
 
         // ---- The player's side edge, with windows beside its column (the first recording) ----
         places = PlacesNow();
-        var column = new[] { (Window)this, equalizer, queue };
-        var stacked = Touch(places[equalizer].Top, places[this].Bottom) && Touch(places[queue].Top, places[equalizer].Bottom)
+        var column = new[] { (Window?)this, equalizer, queue }.OfType<Window>().ToArray();
+        var stacked = Touch(places[equalizer].Top, places[this].Bottom)
             && Touch(places[equalizer].Left, places[this].Left) && Touch(places[equalizer].Right, places[this].Right)
-            && Touch(places[queue].Left, places[this].Left) && Touch(places[queue].Right, places[this].Right);
+            && (queue is null || Touch(places[queue].Top, places[equalizer].Bottom)
+                && Touch(places[queue].Left, places[this].Left) && Touch(places[queue].Right, places[this].Right));
         List<Window> Beside(Dictionary<Window, Rect> at, bool right) => at.Where(entry => !entry.Value.IsEmpty && !column.Contains(entry.Key)
             && column.Any(member => Touch(right ? entry.Value.Left : entry.Value.Right, right ? at[member].Right : at[member].Left) && Down(entry.Value, at[member])))
             .Select(entry => entry.Key).ToList();
@@ -126,7 +147,7 @@ public partial class MainWindow
         var beside = Beside(places, onRight);
         if (!stacked || beside.Count == 0)
         {
-            lines.Add($"MISMATCH {label}: the equalizer and the queue aren't stacked under the player at its width with windows beside them, so the player's edge can't be dragged against them");
+            lines.Add(Unmet("the equalizer and the queue aren't stacked under the player at its width with windows beside them, so the player's edge isn't dragged against them"));
         }
         else
         {
@@ -141,7 +162,7 @@ public partial class MainWindow
             lines.Add($"{(grew > 20 ? "ok" : "MISMATCH")} {name}: the player went from {before[this].Width:0} to {after[this].Width:0} wide");
             double Edge(Rect place) => onRight ? place.Right : place.Left;
             double Facing(Rect place) => onRight ? place.Left : place.Right;
-            foreach (var under in new[] { equalizer, queue })
+            foreach (var under in column.Skip(1))
             {
                 lines.Add($"{(Touch(Edge(after[under]), Edge(after[this])) && Touch(after[under].Width, after[this].Width) ? "ok" : "MISMATCH")} {name}: "
                     + $"the {NameFor(under)} is at {Describe(after[under])}, the player at {Describe(after[this])}");
@@ -154,7 +175,10 @@ public partial class MainWindow
             }
 
             lines.AddRange(NothingOver(name, after));
-            lines.AddRange(CheckFlush(name, after));
+            if (roomy)
+            {
+                lines.AddRange(CheckFlush(name, after));
+            }
 
             name = $"{label}: the player's {side} edge dragged back";
             _snapper.DragEdgeForCheck(this, onRight ? EdgeSide.Right : EdgeSide.Left, null, onRight ? -Pixels(grew) : Pixels(grew), 0);
@@ -169,7 +193,10 @@ public partial class MainWindow
             }
 
             lines.AddRange(NothingOver(name, back));
-            lines.AddRange(CheckFlush(name, back));
+            if (roomy)
+            {
+                lines.AddRange(CheckFlush(name, back));
+            }
         }
 
         NormalPlayerSize();
@@ -177,7 +204,7 @@ public partial class MainWindow
         await Task.Delay(TimeSpan.FromSeconds(2));
 
         // ---- The queue's corner, towards the equalizer over it and the windows beside it ----
-        places = PlacesNow();
+        if (queue is not null)
         {
             var name = $"{label}: the queue's top {(onRight ? "right" : "left")} corner dragged up and out";
             var before = PlacesNow();
@@ -195,7 +222,11 @@ public partial class MainWindow
 
         // ---- The queue pulled off its place and dropped (the second recording) ----
         places = PlacesNow();
-        if (!Touch(places[queue].Top, places[equalizer].Bottom) || !Across(places[queue], places[equalizer]))
+        if (queue is null)
+        {
+            lines.Add($"ok {label}: with no room for the queue under the equalizer on a screen of {Describe(screen)}, it isn't dragged or dropped");
+        }
+        else if (!Touch(places[queue].Top, places[equalizer].Bottom) || !Across(places[queue], places[equalizer]))
         {
             lines.Add($"MISMATCH {label}: the queue isn't under the equalizer, so it can't be dropped back there");
         }

@@ -39,24 +39,29 @@ public readonly record struct EdgeMove(int Window, EdgeSide Edge, double To);
 /// Separate windows: what dragging one window's edge (or corner) does to the windows round it, so they behave like the
 /// panels of the single window and never end up one over another by accident:
 /// <list type="bullet">
-/// <item>The dragged edge is part of a line through the block (the windows docked to the dragged one). The windows whose
-/// own edge is on that line, on the dragged window's side of it, go along with it (under the player that includes the
-/// equalizer), unless one of them can't, and then none does.</item>
-/// <item>Every window flush against that line from the other side, beside the dragged window or one going along with it,
-/// gives way: its facing edge follows the line both ways, down to its smallest size, where the line stops. If one of
-/// them can't be resized (the player, the equalizer, a locked window), none gives way and the line stops there.</item>
-/// <item>A window that ends on the line but has nothing that moves beside it (it's corner to corner with the dragged
-/// one) follows too, so the line stays straight and a dragged corner doesn't end up over it. One that can't be resized
-/// just stays.</item>
+/// <item>The dragged edge is part of a line through the block (the windows docked to the dragged one). The line is made
+/// of seams: windows that meet across it, each joined to the next by a window they both meet. The seam the dragged
+/// window is on moves as one: the windows on its side of the line go along, and the ones against them from the other
+/// side give way, their facing edges following the line both ways, down to their smallest size, where the line
+/// stops.</item>
+/// <item>If any window on that seam can't be resized by another window's edge (the player, the equalizer, a window that
+/// sizes itself, a locked window), none of it moves but the dragged edge, which stops where it meets a window.</item>
+/// <item>When the dragged seam moves, the rest of the line follows it where it can (a window corner to corner with the
+/// dragged one, or another seam further along), so the line stays straight and a dragged corner doesn't end up over
+/// what's past it. A seam with a window on it that can't be resized stays where it is, whole: a window docked to the
+/// equalizer never comes away from it because a line it's level with was dragged.</item>
 /// <item>Nothing that moves ever ends up over a window it started clear of: the dragged edge stops where the two
 /// meet (snapping has already brought it there), and dragging that edge again, now flush, moves the two together. A
 /// corner dragged towards a window that's diagonal from it stops whichever of its two edges has gone less far in, so
-/// the other still moves.</item>
+/// the other still moves. A window that was lying over another as the drag began (an editor left over the block) is
+/// no part of this: edges pass under it as they always did.</item>
 /// <item>Dragged on its own (Ctrl on Windows, ⌘ on the Mac), an edge moves nothing else and stops only at the player and
 /// at locked windows.</item>
 /// </list>
-/// The player keeps its shape, so only its left or right edge is followed (its right one when its top or bottom is
-/// dragged); the apps move what's under it as its height changes.
+/// Lucent's own player keeps its shape as a window, so only its left or right edge is followed (its right one when its
+/// top or bottom is dragged) and its height follows its width. The equalizer under it always takes its width. The apps
+/// move what's under it as its height changes, so here it's only kept from growing over a locked window (the equalizer
+/// under it counted in, as that moves down with it).
 /// Shared by both apps' snappers, which work in their own units (pixels on Windows, points on the Mac), so every
 /// distance here is in whatever units it's given. tools/LayoutCheck checks it.
 /// </summary>
@@ -84,6 +89,10 @@ public sealed class EdgeDrag
     private readonly List<Link> _links = new();
     private readonly HashSet<int> _linked = new();
     private readonly List<(int Window, double By)> _stopped = new();
+    private readonly HashSet<int> _floating = new();
+    private readonly double? _shape;
+    private readonly bool _fromTop;
+    private readonly double _rigidUnder;
 
     /// <param name="windows">Every window that's shown (not minimized, not filling its screen), the dragged one included, as the drag begins.</param>
     /// <param name="dragged">The index of the window whose edge is dragged.</param>
@@ -91,16 +100,23 @@ public sealed class EdgeDrag
     /// <param name="down">The top or bottom edge, if one of them is dragged.</param>
     /// <param name="flush">Edges this close are the same edge (places are rounded to whole pixels).</param>
     /// <param name="alone">Only this window is resized (Ctrl or ⌘ is held).</param>
-    public EdgeDrag(IReadOnlyList<EdgeWindow> windows, int dragged, EdgeSide? across, EdgeSide? down, double flush = 2, bool alone = false)
+    /// <param name="shape">
+    /// For the player, when it keeps its shape (Lucent's own player as a window): its height over its width. Not in a
+    /// single window or with a classic skin, where its window's edges are dragged like any other's.
+    /// </param>
+    public EdgeDrag(IReadOnlyList<EdgeWindow> windows, int dragged, EdgeSide? across, EdgeSide? down, double flush = 2, bool alone = false, double? shape = null)
     {
         _windows = windows;
         _dragged = dragged;
         _flush = flush;
         _alone = alone;
-        if (windows[dragged].Role == EdgeRole.Player)
+        if (windows[dragged].Role == EdgeRole.Player && shape is > 0)
         {
             // It keeps its shape, so a side edge always moves; what's under it follows its bottom edge in the apps.
+            _shape = shape;
+            _fromTop = down is EdgeSide.Top;
             _drivers.Add(across is EdgeSide.Left ? EdgeSide.Left : EdgeSide.Right);
+            _rigidUnder = RigidUnder();
         }
         else
         {
@@ -112,6 +128,20 @@ public sealed class EdgeDrag
             if (down is EdgeSide.Top or EdgeSide.Bottom)
             {
                 _drivers.Add(down.Value);
+            }
+        }
+
+        // A window lying over another as the drag begins isn't a wall: edges pass under it.
+        for (var i = 0; i < windows.Count; i++)
+        {
+            for (var j = i + 1; j < windows.Count; j++)
+            {
+                if (Overlap(windows[i].At.Left, windows[i].At.Right, windows[j].At.Left, windows[j].At.Right) > flush
+                    && Overlap(windows[i].At.Top, windows[i].At.Bottom, windows[j].At.Top, windows[j].At.Bottom) > flush)
+                {
+                    _floating.Add(i);
+                    _floating.Add(j);
+                }
             }
         }
 
@@ -137,51 +167,75 @@ public sealed class EdgeDrag
     private void FindLinks()
     {
         var self = _windows[_dragged].At;
-        var player = _windows[_dragged].Role == EdgeRole.Player;
+        var shaped = _shape is not null;
         var group = Group();
+        bool Movable(int index) => _windows[index].Role == EdgeRole.Resizable || shaped && _windows[index].Role == EdgeRole.FitsPlayer;
         foreach (var side in _drivers)
         {
             var line = Edge(self, side);
             var opposite = Opposite(side);
 
-            // The windows whose own edge is on the line go with it, all of them or none.
-            var along = group.Where(index => Math.Abs(Edge(_windows[index].At, side) - line) <= _flush).ToList();
-            if (along.Any(index => !(_windows[index].Role == EdgeRole.Resizable || player && _windows[index].Role == EdgeRole.FitsPlayer)))
+            // The windows on the line: on the dragged window's side of it, and ending on it from the other side.
+            var same = group.Where(index => Math.Abs(Edge(_windows[index].At, side) - line) <= _flush).ToList();
+            var ending = group.Where(index => !same.Contains(index) && Math.Abs(Edge(_windows[index].At, opposite) - line) <= _flush).ToList();
+            bool Meet(int a, int b) => (a == _dragged || same.Contains(a)) != (b == _dragged || same.Contains(b))
+                && Across(_windows[a].At, _windows[b].At, side);
+
+            // A seam: windows that meet across the line, and whatever meets those, and so on.
+            List<int> Seam(IEnumerable<int> from, ICollection<int> taken)
             {
-                along.Clear();
+                var seam = from.ToList();
+                for (var i = 0; i < seam.Count; i++)
+                {
+                    foreach (var next in same.Concat(ending).Append(_dragged))
+                    {
+                        if (!seam.Contains(next) && !taken.Contains(next) && Meet(seam[i], next))
+                        {
+                            seam.Add(next);
+                        }
+                    }
+                }
+
+                return seam;
             }
 
-            var front = along.Select(index => _windows[index].At).Prepend(self).ToList();
-
-            // The windows that end on the line from the other side. Those beside something that moves have to give way,
-            // all of them or none; the rest follow if they can.
-            var ending = group.Where(index => Math.Abs(Edge(_windows[index].At, opposite) - line) <= _flush).ToList();
-            var facing = ending.Where(index => front.Any(mover => Across(mover, _windows[index].At, side))).ToList();
-            var courtesy = ending.Except(facing).Where(index => _windows[index].Role == EdgeRole.Resizable).ToList();
-            if (facing.Any(index => _windows[index].Role != EdgeRole.Resizable))
+            // The dragged window's seam. The equalizer takes the player's width whatever else happens, so it's part of it.
+            var fitted = shaped ? same.Where(index => _windows[index].Role == EdgeRole.FitsPlayer).ToList() : new List<int>();
+            var own = Seam(fitted.Prepend(_dragged), Array.Empty<int>());
+            if (own.Any(index => index != _dragged && !Movable(index)))
             {
-                facing.Clear();
+                // Something on it can't be resized: only the dragged edge moves (and the equalizer with the player's).
+                foreach (var index in fitted)
+                {
+                    Add(new Link(index, side, side, LinkKind.Along));
+                }
+
+                continue;
             }
 
-            // One that's also flush against a window on the line that isn't moving stays docked to that.
-            bool Pinned(int index) => group.Any(third => third != index
-                && Math.Abs(Edge(_windows[third].At, side) - line) <= _flush
-                && Across(_windows[third].At, _windows[index].At, side)
-                && !along.Contains(third));
-
-            foreach (var index in along)
+            foreach (var index in own.Where(index => index != _dragged))
             {
-                Add(new Link(index, side, side, LinkKind.Along));
+                Add(same.Contains(index) ? new Link(index, side, side, LinkKind.Along) : new Link(index, opposite, side, LinkKind.Facing));
             }
 
-            foreach (var index in facing.Where(index => !Pinned(index)))
+            // The rest of the line follows where it can, a whole seam or none of it.
+            var taken = own.ToList();
+            foreach (var index in same.Concat(ending))
             {
-                Add(new Link(index, opposite, side, LinkKind.Facing));
-            }
+                if (taken.Contains(index))
+                {
+                    continue;
+                }
 
-            foreach (var index in courtesy.Where(index => !Pinned(index)))
-            {
-                Add(new Link(index, opposite, side, LinkKind.Courtesy));
+                var seam = Seam(new[] { index }, taken);
+                taken.AddRange(seam);
+                if (seam.All(Movable))
+                {
+                    foreach (var member in seam)
+                    {
+                        Add(same.Contains(member) ? new Link(member, side, side, LinkKind.Along) : new Link(member, opposite, side, LinkKind.Courtesy));
+                    }
+                }
             }
         }
     }
@@ -234,6 +288,28 @@ public sealed class EdgeDrag
                 var room = Room(link);
                 deltas[driver] = link.Own is EdgeSide.Left or EdgeSide.Top ? Math.Min(deltas[driver], room) : Math.Max(deltas[driver], -room);
             }
+        }
+
+        // The player grows taller as it grows wider: no further than leaves it clear of a locked window.
+        if (_shape is not null && Math.Abs(deltas[0]) > 0.001 && LockedInTheWay(deltas[0]) is { } locked)
+        {
+            var asked = deltas[0];
+            var (clear, over) = (0.0, asked);
+            for (var step = 0; step < 60 && Math.Abs(over - clear) > 0.0005; step++)
+            {
+                var middle = (clear + over) / 2;
+                if (LockedInTheWay(middle) is null)
+                {
+                    clear = middle;
+                }
+                else
+                {
+                    over = middle;
+                }
+            }
+
+            deltas[0] = clear;
+            _stopped.Add((locked, Math.Abs(asked - clear)));
         }
 
         // And nothing that moves ends up over a window it wasn't over: the dragged edge that took it there comes back
@@ -293,6 +369,13 @@ public sealed class EdgeDrag
             fitted = With(fitted, _drivers[driver], Edge(start, _drivers[driver]) + deltas[driver]);
         }
 
+        // The player keeps its shape: held to another width than the mouse asked for, its height follows.
+        if (_shape is { } shape && Math.Abs(fitted.Width - wanted.Width) > 0.001)
+        {
+            var height = fitted.Width * shape;
+            fitted = _fromTop ? new TileRect(fitted.Left, wanted.Bottom - height, fitted.Width, height) : new TileRect(fitted.Left, wanted.Top, fitted.Width, height);
+        }
+
         foreach (var link in _links)
         {
             moves.Add(new EdgeMove(link.Window, link.Own, Edge(_windows[link.Window].At, link.Own) + deltas[_drivers.IndexOf(link.Driver)]));
@@ -301,11 +384,68 @@ public sealed class EdgeDrag
         return fitted;
     }
 
+    /// <summary>
+    /// The player with its side edge moved this far, as tall as its shape makes it, and with the equalizer under it
+    /// (which moves down as it grows) counted in: the room the two take up.
+    /// </summary>
+    private TileRect PlayerRoom(double delta)
+    {
+        var start = _windows[_dragged].At;
+        var sized = With(start, _drivers[0], Edge(start, _drivers[0]) + delta);
+        var height = sized.Width * (_shape ?? start.Height / start.Width);
+        return _fromTop
+            ? new TileRect(sized.Left, start.Bottom - height, sized.Width, height)
+            : new TileRect(sized.Left, start.Top, sized.Width, height + _rigidUnder);
+    }
+
+    /// <summary>The first locked window the player (and the equalizer under it) would be over with its side edge moved this far, and wasn't as the drag began.</summary>
+    private int? LockedInTheWay(double delta)
+    {
+        var before = PlayerRoom(0);
+        var now = PlayerRoom(delta);
+        for (var index = 0; index < _windows.Count; index++)
+        {
+            if (index != _dragged && _windows[index].Role == EdgeRole.Locked && Over(before, _windows[index].At, now, _windows[index].At, 0.000001))
+            {
+                return index;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>How tall the windows that size themselves to the player are, stacked right under it: they move down as it grows.</summary>
+    private double RigidUnder()
+    {
+        var player = _windows[_dragged].At;
+        var bottom = player.Bottom;
+        var total = 0.0;
+        for (var found = true; found;)
+        {
+            found = false;
+            for (var index = 0; index < _windows.Count; index++)
+            {
+                var window = _windows[index];
+                if (index != _dragged && window.Role == EdgeRole.FitsPlayer && Math.Abs(window.At.Top - bottom) <= _flush
+                    && Overlap(window.At.Left, window.At.Right, player.Left, player.Right) > _flush && window.At.Height > 0)
+                {
+                    total += window.At.Height;
+                    bottom = window.At.Bottom;
+                    found = true;
+                    break;
+                }
+            }
+        }
+
+        return total;
+    }
+
     private static double TowardsStart(double delta, double back) => delta > 0 ? Math.Max(0, delta - back) : Math.Min(0, delta + back);
 
     /// <summary>
     /// Where every window is with the dragged edges moved this far. The dragged window's other edges are where they
-    /// began (the player's height follows its width, and the apps move what's under it as it does).
+    /// began (the player's height follows its width, and the apps move what's under it as it does; see
+    /// <see cref="LockedInTheWay"/> for what it mustn't grow over).
     /// </summary>
     private TileRect[] Places(double[] deltas)
     {
@@ -335,8 +475,10 @@ public sealed class EdgeDrag
                     continue;
                 }
 
-                // Dragged on its own, an edge may go over anything but the player and a locked window.
-                if (_alone && _windows[second].Role is not (EdgeRole.Player or EdgeRole.Locked))
+                // Dragged on its own, an edge may go over anything but the player and a locked window. So may any edge
+                // go under a window that was lying over another as the drag began, and so may such a window's own.
+                var wall = _windows[second].Role is EdgeRole.Player or EdgeRole.Locked;
+                if (!wall && (_alone || _floating.Contains(second) || _floating.Contains(first)))
                 {
                     continue;
                 }
@@ -355,7 +497,7 @@ public sealed class EdgeDrag
     /// True when two windows are over each other now and weren't as the drag began. Two that only touched then, a
     /// sliver over each other (places are rounded to whole pixels), may stay that sliver over.
     /// </summary>
-    private bool Over(TileRect a, TileRect b, TileRect aNow, TileRect bNow)
+    private bool Over(TileRect a, TileRect b, TileRect aNow, TileRect bNow, double least = 0.01)
     {
         var across = Overlap(a.Left, a.Right, b.Left, b.Right);
         var down = Overlap(a.Top, a.Bottom, b.Top, b.Bottom);
@@ -364,8 +506,8 @@ public sealed class EdgeDrag
             return false;
         }
 
-        return Overlap(aNow.Left, aNow.Right, bNow.Left, bNow.Right) - Sliver(across) > 0.01
-            && Overlap(aNow.Top, aNow.Bottom, bNow.Top, bNow.Bottom) - Sliver(down) > 0.01;
+        return Overlap(aNow.Left, aNow.Right, bNow.Left, bNow.Right) - Sliver(across) > least
+            && Overlap(aNow.Top, aNow.Bottom, bNow.Top, bNow.Bottom) - Sliver(down) > least;
     }
 
     private double Sliver(double overlap) => overlap > 0 && overlap <= _flush ? overlap : 0;

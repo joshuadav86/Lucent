@@ -115,6 +115,7 @@ public partial class MainWindow : Window
         };
         _snapper.MoveFinished += (_, _) => OnPlayerResizeFinished();
         _snapper.FitsPlayer = window => window is EqualizerWindow;
+        _snapper.PlayerShape = PlayerShape;
         SnapEveryWindow();
         SizeChanged += OnPlayerWidthChanged;
         LucentPlayer.SizeChanged += (_, _) => KeepPlayerShape();

@@ -140,6 +140,12 @@ public sealed class WindowSnapper
     /// </summary>
     public Func<Window, bool>? FitsPlayer { get; set; }
 
+    /// <summary>
+    /// The player's shape (its height over its width) while it keeps one: Lucent's own player as a window, which macOS
+    /// holds to its shape as an edge is dragged. Null in a single window or with a classic skin.
+    /// </summary>
+    public Func<double?>? PlayerShape { get; set; }
+
     /// <summary>Every one of Lucent's windows that snaps (all of them but the swap and lock outlines).</summary>
     public IReadOnlyList<Window> Windows => _windows;
 
@@ -306,8 +312,9 @@ public sealed class WindowSnapper
         {
             Swap(window, other);
         }
-        else if (!_resized && _carried.Count == 0)
+        else if (!_resized && _carried.Count == 0 && !Same(BoxOf(window), _startRect))
         {
+            // Only a window that was moved: a click on a title bar leaves it just as it is.
             SettleDropped(window);
         }
 
@@ -712,7 +719,12 @@ public sealed class WindowSnapper
 
         EdgeSide? across = _resizeSides.HasFlag(Sides.LeftSide) ? EdgeSide.Left : _resizeSides.HasFlag(Sides.RightSide) ? EdgeSide.Right : null;
         EdgeSide? down = _resizeSides.HasFlag(Sides.TopSide) ? EdgeSide.Top : _resizeSides.HasFlag(Sides.BottomSide) ? EdgeSide.Bottom : null;
-        _edgeDrag = new EdgeDrag(windows, 0, across, down, Flush, _resizeAlone);
+        // Lucent's own player keeps its shape as a window (the shape macOS is holding it to, title bar and all); in a
+        // single window, or with a classic skin, it has none to keep.
+        double? shape = window == _main && PlayerShape?.Invoke() is not null && _startRect.Right - _startRect.Left > 0
+            ? (_startRect.Bottom - _startRect.Top) / (_startRect.Right - _startRect.Left)
+            : null;
+        _edgeDrag = new EdgeDrag(windows, 0, across, down, Flush, _resizeAlone, shape);
     }
 
     /// <summary>A window as an edge drag sees it: where it is, its smallest size, and whether another window's edge may resize it.</summary>
@@ -744,25 +756,9 @@ public sealed class WindowSnapper
             return;
         }
 
+        // Held to another width, the player's height follows (it keeps its shape).
         var moves = new List<EdgeMove>();
-        var width = rect.Right - rect.Left;
-        var fitted = FromTile(drag.Fit(Tile(rect), moves));
-
-        // The player keeps its shape: held to another width, its height follows.
-        if (window == _main && Math.Abs(fitted.Right - fitted.Left - width) > 0.01 && width > 0)
-        {
-            var height = (fitted.Right - fitted.Left) * (rect.Bottom - rect.Top) / width;
-            if (_resizeSides.HasFlag(Sides.TopSide))
-            {
-                fitted.Top = fitted.Bottom - height;
-            }
-            else
-            {
-                fitted.Bottom = fitted.Top + height;
-            }
-        }
-
-        rect = fitted;
+        rect = FromTile(drag.Fit(Tile(rect), moves));
         foreach (var linked in moves.GroupBy(move => move.Window))
         {
             // The edges that don't follow stay where they are now: where the resize found them, unless
@@ -871,10 +867,11 @@ public sealed class WindowSnapper
     /// </summary>
     private (double Dx, double Dy) SnapMove(Window window, Box rect)
     {
-        var targets = Targets(window, rect)
-            .Select(target => new SnapTarget(new TileRect(target.Left, target.Top, target.Right - target.Left, target.Bottom - target.Top), target.IsScreen))
-            .ToList();
-        var (snapX, snapY) = WindowSnap.Offset(Members(rect).Select(Tile).ToList(), targets, SnapDistance);
+        // Each of them snaps to the other windows, and to the edges of the screen it's on itself.
+        var members = Members(rect).ToList();
+        var targets = OtherWindows(window).Select(other => new SnapTarget(Tile(other.Rect), false)).ToList();
+        var screens = members.Select(member => (TileRect?)Tile(WorkArea(window, member))).ToList();
+        var (snapX, snapY) = WindowSnap.Offset(members.Select(Tile).ToList(), targets, SnapDistance, screens);
         var (dx, dy) = KeepApart(window, rect, snapX, snapY);
         return (dx, KeepOnScreen(window, rect, dy));
     }
@@ -1078,8 +1075,15 @@ public sealed class WindowSnapper
             yield return new SnapLines(other.Left, other.Top, other.Right, other.Bottom, false);
         }
 
-        var work = Placement.WorkAreaAt(window, new Rect(rect.Left, rect.Top, Math.Max(1, rect.Right - rect.Left), Math.Max(1, rect.Bottom - rect.Top)));
+        var work = WorkArea(window, rect);
         yield return new SnapLines(work.Left, work.Top, work.Right, work.Bottom, true);
+    }
+
+    /// <summary>The usable part (not the menu bar or the Dock) of the screen most of this rectangle is on.</summary>
+    private static Box WorkArea(Window window, Box rect)
+    {
+        var work = Placement.WorkAreaAt(window, new Rect(rect.Left, rect.Top, Math.Max(1, rect.Right - rect.Left), Math.Max(1, rect.Bottom - rect.Top)));
+        return new Box { Left = work.Left, Top = work.Top, Right = work.Right, Bottom = work.Bottom };
     }
 
     /// <summary>
@@ -1121,7 +1125,7 @@ public sealed class WindowSnapper
                 var x = dx * step / steps;
                 var y = dy * step / steps;
                 var rect = start;
-                if (window == _main)
+                if (window == _main && PlayerShape?.Invoke() is not null)
                 {
                     var shape = (start.Bottom - start.Top) / (start.Right - start.Left);
                     var grow = across is EdgeSide.Left ? -x : across is EdgeSide.Right ? x : (down is EdgeSide.Top ? -y : y) / shape;

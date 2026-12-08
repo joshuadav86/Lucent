@@ -28,15 +28,25 @@ public static class WindowSnap
     /// <param name="members">The dragged window where it would be with no snapping, then the windows it carries there.</param>
     /// <param name="targets">The other shown windows (not the carried ones), and the screen the window's on.</param>
     /// <param name="reach">How close an edge has to come before it snaps.</param>
-    public static (double Dx, double Dy) Offset(IReadOnlyList<TileRect> members, IReadOnlyList<SnapTarget> targets, double reach)
+    /// <param name="screens">
+    /// With carried windows that may be on other screens: for each of <paramref name="members"/>, the usable part of
+    /// the screen it's on itself (each snaps to its own screen's edges, never to another's), in place of a screen
+    /// among <paramref name="targets"/>.
+    /// </param>
+    public static (double Dx, double Dy) Offset(IReadOnlyList<TileRect> members, IReadOnlyList<SnapTarget> targets, double reach,
+        IReadOnlyList<TileRect?>? screens = null)
     {
         var dockX = reach + 1;
         var dockY = reach + 1;
         var lineX = reach + 1;
         var lineY = reach + 1;
-        foreach (var rect in members)
+        for (var member = 0; member < members.Count; member++)
         {
-            foreach (var target in targets)
+            var rect = members[member];
+            var own = screens is not null && member < screens.Count && screens[member] is { } screen
+                ? targets.Append(new SnapTarget(screen, true))
+                : targets;
+            foreach (var target in own)
             {
                 var at = target.At;
                 var nearY = rect.Top < at.Bottom + reach && at.Top < rect.Bottom + reach;

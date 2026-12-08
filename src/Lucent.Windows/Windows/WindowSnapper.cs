@@ -341,7 +341,7 @@ public sealed class WindowSnapper
             KeepShape(hwnd, ref rect, edge, shape);
         }
 
-        FitEdges(hwnd, ref rect, edge);
+        FitEdges(hwnd, ref rect);
         return Outer(rect, _startMargins);
     }
 
@@ -354,8 +354,9 @@ public sealed class WindowSnapper
         {
             Swap(hwnd, _swapWith);
         }
-        else if (hwnd == _moving && !_resized && _carried.Count == 0)
+        else if (hwnd == _moving && !_resized && _carried.Count == 0 && GetWindowRect(hwnd, out var dropped) && !dropped.Equals(_startRect))
         {
+            // Only a window that was moved: a click on a title bar leaves it just as it is.
             SettleDropped(hwnd);
         }
 
@@ -601,7 +602,9 @@ public sealed class WindowSnapper
             : edge is WMSZ_BOTTOM or WMSZ_BOTTOMLEFT or WMSZ_BOTTOMRIGHT ? EdgeSide.Bottom
             : null;
         var alone = _checkAlone ?? GetKeyState(VK_CONTROL) < 0;
-        _edgeDrag = new EdgeDrag(windows, 0, across, down, Flush(hwnd), alone);
+        // Lucent's own player keeps its shape as a window; in a single window, or with a classic skin, it has none to keep.
+        var shape = hwnd == Handle(_main) ? PlayerShape?.Invoke() : null;
+        _edgeDrag = new EdgeDrag(windows, 0, across, down, Flush(hwnd), alone, shape);
     }
 
     /// <summary>A window as an edge drag sees it: where it is, its smallest size, and whether another window's edge may resize it.</summary>
@@ -620,30 +623,16 @@ public sealed class WindowSnapper
     /// Holds the resized window's dragged edges back where a window on their line is at its smallest, or where
     /// something would end up over a window it started clear of, and moves the windows that resize with it.
     /// </summary>
-    private void FitEdges(IntPtr hwnd, ref Rect rect, int edge)
+    private void FitEdges(IntPtr hwnd, ref Rect rect)
     {
         if (_edgeDrag is not { } drag)
         {
             return;
         }
 
+        // Held to another width, the player's height follows (it keeps its shape).
         var moves = new List<EdgeMove>();
-        var width = rect.Right - rect.Left;
         rect = FromTile(drag.Fit(Tile(rect), moves));
-
-        // The player keeps its shape: held to another width, its height follows.
-        if (hwnd == Handle(_main) && rect.Right - rect.Left != width && PlayerShape?.Invoke() is { } shape)
-        {
-            var height = (int)Math.Round((rect.Right - rect.Left) * shape);
-            if (edge is WMSZ_TOP or WMSZ_TOPLEFT or WMSZ_TOPRIGHT)
-            {
-                rect.Top = rect.Bottom - height;
-            }
-            else
-            {
-                rect.Bottom = rect.Top + height;
-            }
-        }
 
         foreach (var window in moves.GroupBy(move => move.Window))
         {
@@ -1050,10 +1039,11 @@ public sealed class WindowSnapper
     private (int Dx, int Dy) SnapMove(IntPtr hwnd, Rect rect)
     {
         var reach = (int)Math.Round(SnapDistance * Scale(hwnd));
-        var targets = Targets(hwnd, rect)
-            .Select(target => new SnapTarget(new TileRect(target.Left, target.Top, target.Right - target.Left, target.Bottom - target.Top), target.IsScreen))
-            .ToList();
-        var (snapX, snapY) = WindowSnap.Offset(Members(rect).Select(Tile).ToList(), targets, reach);
+        // Each of them snaps to the other windows, and to the edges of the screen it's on itself.
+        var members = Members(rect).ToList();
+        var targets = OtherWindows(hwnd).Select(other => new SnapTarget(Tile(other.Rect), false)).ToList();
+        var screens = members.Select(member => WorkArea(member) is { } work ? Tile(work) : (TileRect?)null).ToList();
+        var (snapX, snapY) = WindowSnap.Offset(members.Select(Tile).ToList(), targets, reach, screens);
         var (dx, dy) = KeepApart(hwnd, rect, (int)Math.Round(snapX), (int)Math.Round(snapY));
         return (dx, KeepOnScreen(rect, dy));
     }
@@ -1245,13 +1235,18 @@ public sealed class WindowSnapper
             yield return new SnapLines(other.Left, other.Top, other.Right, other.Bottom, false);
         }
 
-        var monitor = MonitorFromRect(ref rect, MONITOR_DEFAULTTONEAREST);
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+        if (WorkArea(rect) is { } work)
         {
-            var work = info.Work;
             yield return new SnapLines(work.Left, work.Top, work.Right, work.Bottom, true);
         }
+    }
+
+    /// <summary>The usable part (not the taskbar) of the screen most of this rectangle is on.</summary>
+    private static Rect? WorkArea(Rect rect)
+    {
+        var monitor = MonitorFromRect(ref rect, MONITOR_DEFAULTTONEAREST);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        return monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) ? info.Work : null;
     }
 
     /// <summary>

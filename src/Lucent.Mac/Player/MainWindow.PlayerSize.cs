@@ -237,6 +237,15 @@ public partial class MainWindow
         PlayerScaler.LayoutTransform = Math.Abs(scale - 1) < 0.001 ? null : new ScaleTransform(scale, scale);
 
     /// <summary>
+    /// The player's shape (its height over its width) for the snapper, which keeps it when an edge it dragged has
+    /// to stop short. Null while it has none to keep (a classic skin, a single window).
+    /// </summary>
+    private double? PlayerShape() =>
+        IsClassic || InSingleWindow || LucentPlayer.Bounds.Width <= 0 || LucentPlayer.Bounds.Height <= 0
+            ? null
+            : LucentPlayer.Bounds.Height / LucentPlayer.Bounds.Width;
+
+    /// <summary>
     /// Tells macOS the player's shape (its usual size), so it keeps it while an edge is dragged: dragging
     /// the side makes it taller too, and dragging the top or bottom makes it wider.
     /// </summary>

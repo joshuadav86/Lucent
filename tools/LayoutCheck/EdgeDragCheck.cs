@@ -9,10 +9,15 @@ using Lucent.Layout;
 //     smallest size; the player, the equalizer, a locked window and one that sizes itself are as they were (the
 //     equalizer takes the player's width, and only as the player's own edge is dragged); the dragged edge is no further
 //     than the mouse took it and never back past where it began;
-//   - the line the dragged edge is part of stays straight: the windows whose edge is on it on the dragged window's side
-//     all go with it or none does; the windows flush against it from the other side, beside something that moves, all
-//     give way (their edge ends on the line) or none does, and none only because one of them can't be resized or is
-//     held by a window on the line that isn't moving;
+//   - the line the dragged edge is part of is made of seams (windows that meet across it, joined through the windows
+//     they share): the dragged window's seam moves whole, the windows on its side going along and the ones against
+//     them giving way, unless one of them can't be resized, and then only the dragged edge moves; the other seams on
+//     the line follow whole where they can, and one with a window that can't be resized stays whole. Whatever the
+//     rule, two windows that met across the line still meet just as they did (a window docked to the equalizer never
+//     comes away from it), and a line between ordinary windows does the same dragged from either of them;
+//   - the player keeps its shape, and neither it nor the equalizer under it grows over a locked window;
+//   - the same on a screen at 150% and at 175%, in whole pixels as the Windows app has them, where two edges that are
+//     one edge in units can be a pixel apart and edges 3 or 4 pixels apart count as the same edge;
 //   - dragged back the way it came, when the same windows are on the line, everything's where it began;
 //   - held on its own (Ctrl or ⌘), nothing else moves, and the edge still stops at the player and at a locked window;
 //   - a window pulled a few units off its place in the block (and a few units smaller) and dropped: it ends flush
@@ -23,10 +28,16 @@ using Lucent.Layout;
 //     slides under either); the artwork's top left corner dragged with the analyzer beside it and the visuals
 //     corner to corner (the line between them stays straight); the library's edge dragged towards the visuals
 //     (it stops flush against them); and the queue dropped a few units under the equalizer, lined up with the
-//     analyzer's bottom instead (it docks under the equalizer at the equalizer's width).
+//     analyzer's bottom instead (it docks under the equalizer at the equalizer's width);
+//   - by name (CheckNamed): the line between the visuals and the analyzer level with the line under the equalizer,
+//     dragged from each of the four windows on it; the player dragged towards a locked window under it, and under the
+//     equalizer; the single window, which keeps no shape, held back by a window beside it; an edge dragged under a
+//     window that was lying over the block; and the player carrying a window on another screen, each snapping to the
+//     edges of its own.
 internal static class EdgeDragCheck
 {
-    private const double Flush = 2;
+    /// <summary>Edges this close are the same edge: 2 in units, and more for a layout in a scaled screen's pixels, as the Windows app has it.</summary>
+    private static double Flush = 2;
     private const double SnapReach = 16;
     private const double CornerReach = 40;
     private const double DropReach = 32;
@@ -42,13 +53,21 @@ internal static class EdgeDragCheck
 
     private static readonly double[] Distances = { 9, 70, 400 };
 
-    private sealed record Layout(string Name, List<string> Keys, List<EdgeWindow> Windows, TileRect? Screen = null);
+    private sealed record Layout(string Name, List<string> Keys, List<EdgeWindow> Windows, TileRect? Screen = null)
+    {
+        public double Flush { get; init; } = 2;
+
+        /// <summary>In a scaled screen's whole pixels, where two edges that are one edge in units can be a pixel apart.</summary>
+        public bool Pixels { get; init; }
+    }
 
     private static int _reported;
     private static int _linkedDrags;
     private static int _stoppedDrags;
     private static int _cornerCourtesies;
     private static int _drops;
+    private static int _seamsFromBothSides;
+    private static int _pixelLayouts;
 
     public static int Run(List<string> problems, IReadOnlyList<(string Name, TileRect Area)> areas, IReadOnlyList<TileWindow> everything,
         IReadOnlyList<(string Name, List<TileWindow> Windows)> sets)
@@ -57,11 +76,21 @@ internal static class EdgeDragCheck
         foreach (var layout in Layouts(areas, everything, sets))
         {
             checkedCount++;
+            Flush = layout.Flush;
             CheckDrags(problems, layout);
-            CheckDrops(problems, layout);
+            if (layout.Pixels)
+            {
+                _pixelLayouts++;
+            }
+            else
+            {
+                CheckDrops(problems, layout);
+            }
         }
 
+        Flush = 2;
         checkedCount += CheckRecorded(problems);
+        checkedCount += CheckNamed(problems);
 
         // The checks above only mean something if the drags did something.
         if (_linkedDrags == 0)
@@ -84,7 +113,17 @@ internal static class EdgeDragCheck
             problems.Add("Dropped windows: no window was pulled off its place and dropped.");
         }
 
-        Console.WriteLine($"Edge drags: {_linkedDrags} moved other windows too, {_stoppedDrags} were stopped by a window, {_cornerCourtesies} kept a line straight past a corner. {_drops} windows dropped.");
+        if (_seamsFromBothSides == 0)
+        {
+            problems.Add("Edge drags: no line between two windows was dragged from both of them to compare.");
+        }
+
+        if (_pixelLayouts == 0)
+        {
+            problems.Add("Edge drags: no layout was checked in a scaled screen's pixels.");
+        }
+
+        Console.WriteLine($"Edge drags: {_linkedDrags} moved other windows too, {_stoppedDrags} were stopped by a window, {_cornerCourtesies} had the rest of the line follow, {_seamsFromBothSides} lines dragged from both sides came out the same, {_pixelLayouts} layouts in a scaled screen's pixels. {_drops} windows dropped.");
         if (_reported > MostProblems)
         {
             problems.Add($"Edge drags and drops: {_reported - MostProblems} more problems like the ones above.");
@@ -127,6 +166,10 @@ internal static class EdgeDragCheck
                     {
                         var layout = Make($"{areaName}, {setName}, tidy, {style}", set, tidy.Places) with { Screen = area };
                         yield return layout;
+
+                        // The same in whole pixels on a screen at 150% and at 175%, as the Windows app sees it.
+                        yield return InPixels(layout, 1.5);
+                        yield return InPixels(layout, 1.75);
 
                         // One window locked, and one that sizes itself (a classic skin's), each a different one each time.
                         var resizable = Enumerable.Range(0, layout.Windows.Count).Where(index => layout.Windows[index].Role == EdgeRole.Resizable).ToList();
@@ -200,6 +243,27 @@ internal static class EdgeDragCheck
             return new EdgeWindow(at, window.FixedSize ? at.Width : window.MinWidth, window.FixedSize ? at.Height : window.MinHeight, RoleOf(window.Kind));
         }).ToList());
 
+    /// <summary>
+    /// A layout as Windows has it on a scaled screen: each window's place and its size rounded to whole pixels (as WPF
+    /// places a window), so two edges that are one edge in units can end a pixel apart, and the edges that count as the
+    /// same edge are as far apart as the Windows app allows at that scaling.
+    /// </summary>
+    private static Layout InPixels(Layout layout, double scale)
+    {
+        TileRect Px(TileRect at) => new(Math.Round(at.Left * scale), Math.Round(at.Top * scale), Math.Round(at.Width * scale), Math.Round(at.Height * scale));
+        return new Layout($"{layout.Name}, in pixels at {scale * 100:0}%", layout.Keys,
+            layout.Windows.Select(window =>
+            {
+                var at = Px(window.At);
+                return new EdgeWindow(at, Math.Min(Math.Ceiling(window.MinWidth * scale), at.Width), Math.Min(Math.Ceiling(window.MinHeight * scale), at.Height), window.Role);
+            }).ToList(),
+            layout.Screen is { } screen ? Px(screen) : null)
+        {
+            Flush = Math.Max(2, Math.Round(2 * scale)),
+            Pixels = true,
+        };
+    }
+
     private static Layout With(Layout layout, int index, EdgeRole role, string what) =>
         new($"{layout.Name}, {layout.Keys[index]} {what}", layout.Keys,
             layout.Windows.Select((window, at) => at == index ? window with { Role = role } : window).ToList(), layout.Screen);
@@ -243,14 +307,14 @@ internal static class EdgeDragCheck
         : Math.Min(a.Right, b.Right) - Math.Max(a.Left, b.Left);
 
     /// <summary>Where the mouse would have the dragged window: its dragged edges moved, no smaller than its smallest. The player keeps its shape.</summary>
-    private static TileRect Wanted(EdgeWindow window, (EdgeSide? Across, EdgeSide? Down) grip, double dx, double dy)
+    private static TileRect Wanted(EdgeWindow window, (EdgeSide? Across, EdgeSide? Down) grip, double dx, double dy, bool keepsShape = true)
     {
         var start = window.At;
-        if (window.Role == EdgeRole.Player)
+        if (window.Role == EdgeRole.Player && keepsShape)
         {
             // Between its normal size and two and a half times that, as wide as the mouse makes it (or as its height makes it).
             var shape = start.Height / start.Width;
-            var normal = Math.Min(start.Width, 520);
+            var normal = Math.Min(start.Width, window.MinWidth > 0 ? window.MinWidth : 520);
             var grow = grip.Across is EdgeSide.Left ? -dx : grip.Across is EdgeSide.Right ? dx : (grip.Down is EdgeSide.Top ? -dy : dy) / shape;
             var width = Math.Clamp(start.Width + grow, normal, normal * 2.5);
             var left = grip.Across is EdgeSide.Left ? start.Right - width : start.Left;
@@ -362,7 +426,8 @@ internal static class EdgeDragCheck
         var window = windows[dragged];
         var start = window.At;
         var wanted = Wanted(window, grip, dx, dy);
-        var drag = new EdgeDrag(windows, dragged, grip.Across, grip.Down, Flush, alone);
+        double? shape = window.Role == EdgeRole.Player ? start.Height / start.Width : null;
+        var drag = new EdgeDrag(windows, dragged, grip.Across, grip.Down, Flush, alone, shape);
         var moves = new List<EdgeMove>();
         var fit = drag.Fit(wanted, moves);
         var after = After(layout, dragged, fit, moves);
@@ -429,32 +494,89 @@ internal static class EdgeDragCheck
             }
         }
 
+        // The player grows taller as it grows wider, and the equalizer under it moves down: neither ends over a locked window.
+        if (shape is not null)
+        {
+            var under = windows.Where(other => other.Role == EdgeRole.FitsPlayer && Math.Abs(other.At.Top - start.Bottom) <= Flush
+                && Math.Min(other.At.Right, start.Right) - Math.Max(other.At.Left, start.Left) > Flush).Sum(other => other.At.Height);
+            var fromTop = grip.Down is EdgeSide.Top;
+            var roomBefore = new TileRect(start.Left, start.Top, start.Width, start.Height + (fromTop ? 0 : under));
+            var roomAfter = new TileRect(fit.Left, fit.Top, fit.Width, fit.Height + (fromTop ? 0 : under));
+            if (Math.Abs(fit.Height - fit.Width * shape.Value) > 0.01)
+            {
+                Report(problems, $"{name}: the player ended {fit.Width:0.#}x{fit.Height:0.#}, which isn't its shape (it began {start.Width:0.#}x{start.Height:0.#}).{Places()}");
+            }
+
+            for (var index = 0; index < windows.Count; index++)
+            {
+                if (index != dragged && windows[index].Role == EdgeRole.Locked && NewlyOver(roomBefore, before[index], roomAfter, before[index]))
+                {
+                    Report(problems, $"{name}: the player (with the equalizer under it) grew to {roomAfter}, over the locked {layout.Keys[index]}.{Places()}");
+                }
+            }
+        }
+
         if (alone)
         {
             return;
         }
 
-        // The line each dragged edge is part of stays straight.
+        // The line each dragged edge is part of is made of seams (windows that meet across it, joined through the
+        // windows they share), and each seam moves whole or not at all.
         var group = Group(before, dragged);
+        bool Movable(int index) => windows[index].Role == EdgeRole.Resizable || shape is not null && windows[index].Role == EdgeRole.FitsPlayer;
         foreach (var side in drivers)
         {
             var opposite = EdgeDrag.Opposite(side);
             var line = EdgeDrag.Edge(start, side);
             var delta = EdgeDrag.Edge(fit, side) - line;
-            bool Allowed(int index) => windows[index].Role == EdgeRole.Resizable || window.Role == EdgeRole.Player && windows[index].Role == EdgeRole.FitsPlayer;
-            var onLine = group.Where(index => Math.Abs(EdgeDrag.Edge(before[index], side) - line) <= Flush).ToList();
-            var along = onLine.All(Allowed) ? onLine : new List<int>();
-            var front = along.Append(dragged).ToList();
-            var ending = group.Where(index => Math.Abs(EdgeDrag.Edge(before[index], opposite) - line) <= Flush).ToList();
-            var facing = ending.Where(index => front.Any(mover => Overlap(before[mover], before[index], side) > Flush)).ToList();
-            var corner = ending.Except(facing).ToList();
-            if (facing.Any(index => windows[index].Role != EdgeRole.Resizable))
+            var same = group.Where(index => Math.Abs(EdgeDrag.Edge(before[index], side) - line) <= Flush).ToList();
+            var ending = group.Where(index => !same.Contains(index) && Math.Abs(EdgeDrag.Edge(before[index], opposite) - line) <= Flush).ToList();
+            var onLine = same.Concat(ending).Append(dragged).ToList();
+            bool OnSame(int index) => index == dragged || same.Contains(index);
+            bool Meet(int a, int b) => OnSame(a) != OnSame(b) && Overlap(before[a], before[b], side) > Flush;
+
+            // Which seam each window on the line is on.
+            var seamOf = new Dictionary<int, int>();
+            foreach (var from in onLine)
             {
-                facing.Clear();
+                if (seamOf.ContainsKey(from))
+                {
+                    continue;
+                }
+
+                var seam = new List<int> { from };
+                seamOf[from] = from;
+                for (var i = 0; i < seam.Count; i++)
+                {
+                    foreach (var next in onLine.Where(next => !seamOf.ContainsKey(next) && Meet(seam[i], next)).ToList())
+                    {
+                        seamOf[next] = from;
+                        seam.Add(next);
+                    }
+                }
             }
 
-            bool Held(int index) => group.Any(third => third != index && Math.Abs(EdgeDrag.Edge(before[third], side) - line) <= Flush
-                && Overlap(before[third], before[index], side) > Flush && !along.Contains(third));
+            // The dragged window's: with the player, the equalizer that takes its width is part of it.
+            var fitted = shape is not null ? same.Where(index => windows[index].Role == EdgeRole.FitsPlayer).ToList() : new List<int>();
+            var ownSeams = fitted.Append(dragged).Select(index => seamOf[index]).ToHashSet();
+            var own = onLine.Where(index => ownSeams.Contains(seamOf[index])).ToList();
+            var ownMoves = own.All(index => index == dragged || Movable(index));
+            var moving = new HashSet<int>();
+            if (ownMoves)
+            {
+                foreach (var seam in onLine.GroupBy(index => seamOf[index]))
+                {
+                    if (ownSeams.Contains(seam.Key) || seam.All(Movable))
+                    {
+                        moving.UnionWith(seam);
+                    }
+                }
+            }
+            else
+            {
+                moving.UnionWith(fitted);
+            }
 
             for (var index = 0; index < windows.Count; index++)
             {
@@ -463,44 +585,77 @@ internal static class EdgeDragCheck
                     continue;
                 }
 
-                var same = EdgeDrag.Edge(after[index], side) - EdgeDrag.Edge(before[index], side);
-                var other = EdgeDrag.Edge(after[index], opposite) - EdgeDrag.Edge(before[index], opposite);
-                var goesAlong = along.Contains(index);
-                var givesWay = facing.Contains(index) && !Held(index);
-                var follows = corner.Contains(index) && windows[index].Role == EdgeRole.Resizable && !Held(index);
-                if (goesAlong && Math.Abs(same - delta) > 0.01)
+                var sameMoved = EdgeDrag.Edge(after[index], side) - EdgeDrag.Edge(before[index], side);
+                var otherMoved = EdgeDrag.Edge(after[index], opposite) - EdgeDrag.Edge(before[index], opposite);
+                var goesAlong = moving.Contains(index) && same.Contains(index);
+                var givesWay = moving.Contains(index) && ending.Contains(index);
+                if (goesAlong && Math.Abs(sameMoved - delta) > 0.01)
                 {
-                    Report(problems, $"{name}: the {layout.Keys[index]}'s {side} edge is on the dragged line, which moved {delta:0.#}, but it moved {same:0.#}.{Places()}");
+                    Report(problems, $"{name}: the {layout.Keys[index]}'s {side} edge is on the dragged line, which moved {delta:0.#}, but it moved {sameMoved:0.#}.{Places()}");
                 }
-                else if (!goesAlong && Math.Abs(same) > 0.01)
+                else if (!goesAlong && Math.Abs(sameMoved) > 0.01)
                 {
-                    Report(problems, $"{name}: the {layout.Keys[index]}'s {side} edge moved {same:0.#}, but it isn't on the dragged line with the windows that go along.{Places()}");
+                    Report(problems, $"{name}: the {layout.Keys[index]}'s {side} edge moved {sameMoved:0.#}, but it isn't on the dragged line with the windows that go along, or its part of the line can't move.{Places()}");
                 }
 
-                if (givesWay && Math.Abs(other - delta) > 0.01)
+                if (givesWay && Math.Abs(otherMoved - delta) > 0.01)
                 {
-                    Report(problems, $"{name}: the {layout.Keys[index]} is flush against the dragged line, which moved {delta:0.#}, but its {opposite} edge moved {other:0.#}.{Places()}");
+                    Report(problems, $"{name}: the {layout.Keys[index]} is against the dragged line, which moved {delta:0.#}, but its {opposite} edge moved {otherMoved:0.#}.{Places()}");
                 }
-                else if (follows)
+                else if (!givesWay && Math.Abs(otherMoved) > 0.01)
                 {
-                    if (Math.Abs(other - delta) > 0.01)
+                    Report(problems, $"{name}: the {layout.Keys[index]}'s {opposite} edge moved {otherMoved:0.#}, but it isn't against the dragged line, or its part of the line can't move.{Places()}");
+                }
+                else if (givesWay && !own.Contains(index) && Math.Abs(otherMoved) > 0.01)
+                {
+                    _cornerCourtesies++;
+                }
+            }
+
+            // Whatever the rule: two windows that met across the line still meet just as they did. No gap opens between
+            // them and neither goes into the other (a window docked to the equalizer never comes away from it). Only
+            // the dragged edge itself may come away, and only from a seam that can't move.
+            foreach (var a in onLine.Where(OnSame))
+            {
+                foreach (var e in onLine.Where(index => !OnSame(index) && Meet(a, index)))
+                {
+                    var apartBefore = EdgeDrag.Edge(before[e], opposite) - EdgeDrag.Edge(before[a], side);
+                    var apartAfter = EdgeDrag.Edge(after[e], opposite) - EdgeDrag.Edge(after[a], side);
+                    if (Math.Abs(apartAfter - apartBefore) > 0.01 && !(a == dragged && !ownMoves))
                     {
-                        Report(problems, $"{name}: the {layout.Keys[index]} ends on the dragged line, which moved {delta:0.#}, but its {opposite} edge moved {other:0.#}.{Places()}");
-                    }
-                    else if (Math.Abs(other) > 0.01)
-                    {
-                        _cornerCourtesies++;
+                        Report(problems, $"{name}: the {layout.Keys[a]} and the {layout.Keys[e]} met across the dragged line, and ended {apartAfter - apartBefore:0.#} apart.{Places()}");
                     }
                 }
-                else if (!givesWay && !follows && Math.Abs(other) > 0.01)
+            }
+
+            // Dragged from the window on the other side of it, a line between ordinary windows does just the same.
+            if (drivers.Count == 1 && ownMoves && _reported == problemsBefore && onLine.All(index => windows[index].Role == EdgeRole.Resizable))
+            {
+                foreach (var e in own.Where(index => index != dragged && Meet(dragged, index) && Math.Abs(EdgeDrag.Edge(before[index], opposite) - line) < 0.01))
                 {
-                    Report(problems, $"{name}: the {layout.Keys[index]}'s {opposite} edge moved {other:0.#}, but it isn't flush against the dragged line, or can't give way.{Places()}");
+                    var other = side is EdgeSide.Left or EdgeSide.Right ? ((EdgeSide?)opposite, (EdgeSide?)null) : ((EdgeSide?)null, (EdgeSide?)opposite);
+                    var otherDrag = new EdgeDrag(windows, e, other.Item1, other.Item2, Flush);
+                    var otherMoves = new List<EdgeMove>();
+                    var otherFit = otherDrag.Fit(Wanted(windows[e], other, dx, dy), otherMoves);
+                    var mirrored = After(layout, e, otherFit, otherMoves);
+                    _seamsFromBothSides++;
+                    for (var index = 0; index < windows.Count; index++)
+                    {
+                        if (Math.Abs(mirrored[index].Left - after[index].Left) > 0.01 || Math.Abs(mirrored[index].Top - after[index].Top) > 0.01
+                            || Math.Abs(mirrored[index].Right - after[index].Right) > 0.01 || Math.Abs(mirrored[index].Bottom - after[index].Bottom) > 0.01)
+                        {
+                            Report(problems, $"{name}: dragged from the {layout.Keys[e]} on the other side of that line instead, the {layout.Keys[index]} ends at {mirrored[index]}, not {after[index]}.{Places()}");
+                            break;
+                        }
+                    }
                 }
             }
         }
 
         // Dragged back the way it came, with the same windows on the line: everything's where it began.
-        if (_reported == problemsBefore && window.Role != EdgeRole.Player && fit != start)
+        // (Not a corner in pixels: taken round the corner of a neighbour it was a pixel over, it can't come back past it
+        // in one go, as that pixel would be a new overlap; it stops flush, and the next drag takes it the rest.)
+        if (_reported == problemsBefore && window.Role != EdgeRole.Player && fit != start && !(layout.Pixels && drivers.Count == 2))
         {
             var then = windows.Select((other, index) => other with { At = after[index] }).ToList();
             var back = new EdgeDrag(then, dragged, grip.Across, grip.Down, Flush);
@@ -511,8 +666,10 @@ internal static class EdgeDragCheck
                 var restored = After(new Layout(layout.Name, layout.Keys, then), dragged, returned, backMoves);
                 for (var index = 0; index < windows.Count; index++)
                 {
-                    if (Math.Abs(restored[index].Left - before[index].Left) > 0.01 || Math.Abs(restored[index].Top - before[index].Top) > 0.01
-                        || Math.Abs(restored[index].Right - before[index].Right) > 0.01 || Math.Abs(restored[index].Bottom - before[index].Bottom) > 0.01)
+                    // In pixels, an edge that began a pixel over its neighbour's comes back flush against it instead.
+                    var within = layout.Pixels ? Flush : 0.01;
+                    if (Math.Abs(restored[index].Left - before[index].Left) > within || Math.Abs(restored[index].Top - before[index].Top) > within
+                        || Math.Abs(restored[index].Right - before[index].Right) > within || Math.Abs(restored[index].Bottom - before[index].Bottom) > within)
                     {
                         Report(problems, $"{name}, then dragged back: the {layout.Keys[index]} is at {restored[index]}, not back at {before[index]}.{Places()}");
                     }
@@ -680,7 +837,7 @@ internal static class EdgeDragCheck
         // the queue slid under the analyzer.
         {
             var name = "Edge drags, first recording: the player's right edge dragged 100 to the right";
-            var drag = new EdgeDrag(first.Windows, 0, EdgeSide.Right, null, Flush);
+            var drag = new EdgeDrag(first.Windows, 0, EdgeSide.Right, null, Flush, false, 219.0 / 520);
             var moves = new List<EdgeMove>();
             var fit = drag.Fit(Wanted(first.Windows[0], (EdgeSide.Right, null), 100, 0), moves);
             var after = After(first, 0, fit, moves);
@@ -817,5 +974,152 @@ internal static class EdgeDragCheck
         }
 
         return 8;
+    }
+
+    /// <summary>Cases a review of the rule turned up (2026-12-08), each by name.</summary>
+    private static int CheckNamed(List<string> problems)
+    {
+        var count = 0;
+        List<TileRect> Dragged(string name, List<string> keys, List<EdgeWindow> windows, int dragged, EdgeSide? across, EdgeSide? down, double dx, double dy,
+            double? shape, params (string Key, EdgeSide Side, double Value)[] expected)
+        {
+            count++;
+            var layout = new Layout(name, keys, windows);
+            var drag = new EdgeDrag(windows, dragged, across, down, Flush, false, shape);
+            var moves = new List<EdgeMove>();
+            var fit = drag.Fit(Wanted(windows[dragged], (across, down), dx, dy, shape is not null), moves);
+            var after = windows.Select(window => window.At).ToList();
+            after[dragged] = fit;
+            foreach (var move in moves)
+            {
+                after[move.Window] = EdgeDrag.With(after[move.Window], move.Edge, move.To);
+            }
+
+            foreach (var (key, side, value) in expected)
+            {
+                var got = EdgeDrag.Edge(after[keys.IndexOf(key)], side);
+                if (Math.Abs(got - value) > 0.01)
+                {
+                    problems.Add($"Edge drags, {name}: the {key}'s {side} edge should end at {value:0.#}, and ended at {got:0.#}. {Describe(layout, after)}.");
+                }
+            }
+
+            return after;
+        }
+
+        // The line between the visuals and the analyzer level with the line under the equalizer (snapping puts it
+        // there). The visuals and the analyzer are one seam, the equalizer and the queue another: the first moves from
+        // either window, both ways, and the queue never comes away from the equalizer.
+        var level = new List<string> { "Player", "Equalizer", "Queue", "Visuals", "Analyzer" };
+        List<EdgeWindow> Level() => new()
+        {
+            new EdgeWindow(new TileRect(0, 0, 520, 200), 520, 200, EdgeRole.Player),
+            new EdgeWindow(new TileRect(0, 200, 520, 250), 520, 250, EdgeRole.FitsPlayer),
+            new EdgeWindow(new TileRect(0, 450, 520, 300), 300, 160, EdgeRole.Resizable),
+            new EdgeWindow(new TileRect(520, 0, 800, 450), 360, 240, EdgeRole.Resizable),
+            new EdgeWindow(new TileRect(520, 450, 800, 300), 440, 220, EdgeRole.Resizable),
+        };
+        foreach (var by in new[] { 50.0, -50.0 })
+        {
+            Dragged($"level lines: the analyzer's top edge dragged {by:0}", level, Level(), 4, null, EdgeSide.Top, 0, by, null,
+                ("Analyzer", EdgeSide.Top, 450 + by), ("Visuals", EdgeSide.Bottom, 450 + by), ("Queue", EdgeSide.Top, 450), ("Equalizer", EdgeSide.Bottom, 450));
+            Dragged($"level lines: the visuals' bottom edge dragged {by:0}", level, Level(), 3, null, EdgeSide.Bottom, 0, by, null,
+                ("Analyzer", EdgeSide.Top, 450 + by), ("Visuals", EdgeSide.Bottom, 450 + by), ("Queue", EdgeSide.Top, 450), ("Equalizer", EdgeSide.Bottom, 450));
+        }
+
+        // The queue's own top edge can't move the equalizer: down, it comes away on its own (as it always could), and
+        // up, it stops. The visuals and the analyzer stay as they are either way.
+        Dragged("level lines: the queue's top edge dragged 50", level, Level(), 2, null, EdgeSide.Top, 0, 50, null,
+            ("Queue", EdgeSide.Top, 500), ("Analyzer", EdgeSide.Top, 450), ("Visuals", EdgeSide.Bottom, 450), ("Equalizer", EdgeSide.Bottom, 450));
+        Dragged("level lines: the queue's top edge dragged -50", level, Level(), 2, null, EdgeSide.Top, 0, -50, null,
+            ("Queue", EdgeSide.Top, 450), ("Analyzer", EdgeSide.Top, 450), ("Visuals", EdgeSide.Bottom, 450), ("Equalizer", EdgeSide.Bottom, 450));
+
+        // The player's right edge still takes the whole column and both windows beside it.
+        Dragged("level lines: the player's right edge dragged 100", level, Level(), 0, EdgeSide.Right, null, 100, 0, 200.0 / 520,
+            ("Player", EdgeSide.Right, 620), ("Equalizer", EdgeSide.Right, 620), ("Queue", EdgeSide.Right, 620), ("Visuals", EdgeSide.Left, 620), ("Analyzer", EdgeSide.Left, 620));
+
+        // A locked equalizer right under the player: the player can't get taller, so it can't get wider either, by
+        // its bottom edge or its side.
+        var column = new List<string> { "Player", "Equalizer", "Queue" };
+        List<EdgeWindow> Column(EdgeRole equalizer, EdgeRole queue, double gap = 0) => new()
+        {
+            new EdgeWindow(new TileRect(0, 0, 520, 200), 520, 200, EdgeRole.Player),
+            new EdgeWindow(new TileRect(0, 200 + gap, 520, 250), 520, 250, equalizer),
+            new EdgeWindow(new TileRect(0, 450 + gap, 520, 300), 300, 160, queue),
+        };
+        Dragged("the player's bottom edge dragged 40 towards a locked equalizer", column, Column(EdgeRole.Locked, EdgeRole.Resizable), 0, null, EdgeSide.Bottom, 0, 40, 200.0 / 520,
+            ("Player", EdgeSide.Right, 520), ("Player", EdgeSide.Bottom, 200));
+        Dragged("the player's right edge dragged 100 over a locked equalizer", column, Column(EdgeRole.Locked, EdgeRole.Resizable), 0, EdgeSide.Right, null, 100, 0, 200.0 / 520,
+            ("Player", EdgeSide.Right, 520), ("Player", EdgeSide.Bottom, 200));
+
+        // A locked queue under the equalizer: the equalizer moves down as the player grows, so that stops it too.
+        Dragged("the player's right edge dragged 100, a locked queue under the equalizer", column, Column(EdgeRole.FitsPlayer, EdgeRole.Locked), 0, EdgeSide.Right, null, 100, 0, 200.0 / 520,
+            ("Player", EdgeSide.Right, 520), ("Equalizer", EdgeSide.Right, 520));
+
+        // With 50 between the player and a locked window under it, the player grows until it's 250 tall: 650 wide.
+        Dragged("the player's right edge dragged 400, a locked window 50 under it", column, Column(EdgeRole.Locked, EdgeRole.Resizable, gap: 50), 0, EdgeSide.Right, null, 400, 0, 200.0 / 520,
+            ("Player", EdgeSide.Right, 650), ("Player", EdgeSide.Bottom, 250));
+
+        // Its top edge dragged up grows it upwards, away from what's under it: nothing stops that.
+        Dragged("the player's top edge dragged 40 up over a locked equalizer", column,
+            Column(EdgeRole.Locked, EdgeRole.Resizable).Select(window => window with { At = new TileRect(window.At.Left, window.At.Top + 300, window.At.Width, window.At.Height) }).ToList(),
+            0, null, EdgeSide.Top, 0, -40, 200.0 / 520, ("Player", EdgeSide.Top, 260), ("Player", EdgeSide.Right, 624));
+
+        // The single window keeps no shape: its side edge held back by a window beside it leaves its height alone, and
+        // its bottom edge is dragged like any window's.
+        var single = new List<string> { "Single window", "Editor" };
+        List<EdgeWindow> Single() => new()
+        {
+            new EdgeWindow(new TileRect(0, 0, 1200, 800), 700, 400, EdgeRole.Player),
+            new EdgeWindow(new TileRect(1300, 0, 300, 400), 300, 400, EdgeRole.Fixed),
+        };
+        Dragged("the single window's right edge dragged 400 towards a window beside it", single, Single(), 0, EdgeSide.Right, null, 400, 0, null,
+            ("Single window", EdgeSide.Right, 1300), ("Single window", EdgeSide.Bottom, 800), ("Single window", EdgeSide.Top, 0));
+        Dragged("the single window's bottom edge dragged 100", single, Single(), 0, null, EdgeSide.Bottom, 0, 100, null,
+            ("Single window", EdgeSide.Bottom, 900), ("Single window", EdgeSide.Right, 1200));
+
+        // A window lying over the analyzer as the drag begins isn't a wall: the line between the visuals and the
+        // analyzer passes under it.
+        var floating = new List<string> { "Visuals", "Analyzer", "Editor" };
+        Dragged("the visuals' bottom edge dragged 80 under a window lying over the analyzer", floating, new List<EdgeWindow>
+        {
+            new(new TileRect(520, 0, 800, 450), 360, 240, EdgeRole.Resizable),
+            new(new TileRect(520, 450, 800, 300), 440, 220, EdgeRole.Resizable),
+            new(new TileRect(700, 480, 400, 150), 200, 100, EdgeRole.Resizable),
+        }, 0, null, EdgeSide.Bottom, 0, 80, null, ("Visuals", EdgeSide.Bottom, 530), ("Analyzer", EdgeSide.Top, 530), ("Editor", EdgeSide.Top, 480));
+
+        // A locked window lying there still is one.
+        Dragged("the visuals' bottom edge dragged 80 towards a locked window lying over the analyzer", floating, new List<EdgeWindow>
+        {
+            new(new TileRect(520, 0, 800, 450), 360, 240, EdgeRole.Resizable),
+            new(new TileRect(520, 450, 800, 300), 440, 220, EdgeRole.Resizable),
+            new(new TileRect(700, 480, 400, 150), 200, 100, EdgeRole.Locked),
+        }, 0, null, EdgeSide.Bottom, 0, 80, null, ("Visuals", EdgeSide.Bottom, 480), ("Analyzer", EdgeSide.Top, 480));
+
+        // The player carrying a window that's on the next screen: each snaps to the edges of its own screen only.
+        {
+            var here = new TileRect(0, 0, 1920, 1040);
+            var next = new TileRect(1920, 0, 1280, 1400);
+            var player = new TileRect(1500, 300, 400, 200);
+            count += 2;
+
+            // The carried window ends 5 over the bottom of the player's screen, which isn't the bottom of its own.
+            var carried = new TileRect(2000, 300, 400, 735);
+            var (dx, dy) = WindowSnap.Offset(new[] { player, carried }, Array.Empty<SnapTarget>(), SnapReach, new TileRect?[] { here, next });
+            if (Math.Abs(dx) > 0.01 || Math.Abs(dy) > 0.01)
+            {
+                problems.Add($"Dragged windows, two screens: a carried window on the next screen, 5 short of the bottom of the player's screen, shouldn't snap to it, and the group moved {dx:0.#}, {dy:0.#}.");
+            }
+
+            // And 10 short of the far edge of its own, the group snaps to that.
+            carried = new TileRect(2790, 300, 400, 300);
+            (dx, dy) = WindowSnap.Offset(new[] { player, carried }, Array.Empty<SnapTarget>(), SnapReach, new TileRect?[] { here, next });
+            if (Math.Abs(dx - 10) > 0.01 || Math.Abs(dy) > 0.01)
+            {
+                problems.Add($"Dragged windows, two screens: a carried window 10 short of the far edge of its own screen should take the group there (10, 0), and the group moved {dx:0.#}, {dy:0.#}.");
+            }
+        }
+
+        return count;
     }
 }
