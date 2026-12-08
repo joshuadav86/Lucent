@@ -38,9 +38,6 @@ public partial class MainWindow
     private bool DocksOneByOne => !InSingleWindow && !_settings.LucentFullScreen && !_placingLayout && !IsShuttingDown && !_openingWindows
         && IsLoaded && WindowState == WindowState.Normal;
 
-    /// <summary>Whether DockedBlock has only just put windows in place: they're in line already, and may not be the size they've been given yet.</summary>
-    private bool JustPutSome => _justPut.Values.Any(put => Environment.TickCount64 - put.At < 400);
-
     /// <summary>Whether a window fills its screen (maximized, or full screen on its own), or is minimized: it's no part of the block then, and nothing's kept clear of it.</summary>
     private bool FillsScreen(Window window) => window.WindowState != WindowState.Normal || window == _visuals && _visuals.IsFullscreen;
 
@@ -200,13 +197,15 @@ public partial class MainWindow
     /// <summary>
     /// A docked window has closed (or is closing): the windows of the block that take up the room it leaves do so,
     /// and any that were docked through it move over to the block (DockedBlock.Close), so the block stays one clean
-    /// shape. Nothing happens for a window that was on its own or locked.
+    /// shape. Nothing happens for a window that was on its own or locked, or the equalizer, which the windows under it
+    /// see to (CloseEqualizerGap): they come up to the player and the lowest takes back the height it gave up, so the
+    /// equalizer opening again puts every window back.
     /// </summary>
     /// <returns>Whether any window moved or changed size.</returns>
     private bool LeaveBlock(Window window)
     {
         if (!DocksOneByOne || WindowLocks.IsLocked(window) || FillsScreen(window)
-            || TileKindOf(window) is not { } kind || kind is TileKind.Player or TileKind.Radio or TileKind.Editor)
+            || TileKindOf(window) is not { } kind || kind is TileKind.Player or TileKind.Equalizer or TileKind.Radio or TileKind.Editor)
         {
             return false;
         }

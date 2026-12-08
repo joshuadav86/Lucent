@@ -508,8 +508,10 @@ public partial class MainWindow : Window
             : window.Left < Left + ActualWidth - 2 && window.Left + SizeOf(window).Width > Left + 2;
         // Nor is any window that one beside the column rests on (the visuals right across under the library and the
         // column, say): the column ends over it, and it follows the column's bottom with the rest (FollowColumnBottom).
+        // Beside the column: not the player, the equalizer, or anything else within the player's width.
         bool HoldsUpAnother(Window window) => TiledWindows().Select(entry => entry.Window).Any(other => other != this && other != window
-            && !column.Contains(other) && other.WindowState == WindowState.Normal && Math.Abs(other.Top + SizeOf(other).Height - window.Top) < 2
+            && !column.Contains(other) && !FillsScreen(other) && Math.Abs(other.Top + SizeOf(other).Height - window.Top) < 2
+            && (other.Left < Left - 2 || other.Left + SizeOf(other).Width > Left + ActualWidth + 2)
             && Math.Min(other.Left + SizeOf(other).Width, window.Left + SizeOf(window).Width) - Math.Max(other.Left, window.Left) > 2);
         while (candidates.FirstOrDefault(window => !column.Contains(window) && window.WindowState == WindowState.Normal
                    && !WindowLocks.IsLocked(window) && Math.Abs(window.Top - edge) < 2 && InColumn(window) && !HoldsUpAnother(window)) is { } next)
@@ -1243,8 +1245,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void AlignBesidePlayer()
     {
-        // Lucent full screen lays the windows out itself, and so does DockedBlock as a window opens or closes.
-        if (IsShuttingDown || WindowState != WindowState.Normal || !IsLoaded || _settings.LucentFullScreen || JustPutSome)
+        // Lucent full screen lays the windows out itself.
+        if (IsShuttingDown || WindowState != WindowState.Normal || !IsLoaded || _settings.LucentFullScreen)
         {
             return;
         }
@@ -1294,7 +1296,7 @@ public partial class MainWindow : Window
 
     /// <summary>Whether another of the windows that are shown is docked right under <paramref name="window"/>.</summary>
     private bool HasWindowUnder(Window window) => TiledWindows().Select(entry => entry.Window).Any(other => other != window && other != this
-        && other.WindowState == WindowState.Normal && Math.Abs(other.Top - (window.Top + SizeOf(window).Height)) < 2
+        && !FillsScreen(other) && Math.Abs(other.Top - (window.Top + SizeOf(window).Height)) < 2
         && Math.Min(other.Left + SizeOf(other).Width, window.Left + SizeOf(window).Width) - Math.Max(other.Left, window.Left) > 2);
 
     /// <summary>Whether <paramref name="window"/> at <paramref name="place"/> would be over another of the windows that are shown.</summary>
@@ -1381,21 +1383,28 @@ public partial class MainWindow : Window
         }
     }
 
-    // When the equalizer under the player closes, the queue under it moves up to the player again, and keeps its bottom
-    // edge where it was. That's the old way: with windows docking one at a time the equalizer leaves the block like any
-    // other (LeaveBlock, as it closes), the window under it taking up its room.
+    // When the equalizer under the player closes, the windows stacked under it move up to the player again, and
+    // the last of them keeps its bottom edge where it was: the height it gave up as the equalizer opened, so opening
+    // it again puts every window back. A window that runs on under the windows beside the player (the visuals right
+    // across the block's bottom, say) isn't one of them (ColumnUnderPlayer): moved up it would be over those windows,
+    // so it stays, and the place under the player is free for the next window that opens.
     private void CloseEqualizerGap(Window equalizer)
     {
-        if (DocksOneByOne && !WindowLocks.IsLocked(equalizer))
-        {
-            return;
-        }
-
         AlignBesidePlayerSoon();
         var top = equalizer.Top;
         var bottom = top + equalizer.ActualHeight;
         if (IsShuttingDown || Math.Abs(top - (Top + ActualHeight)) >= 2 || Math.Abs(equalizer.Left - Left) >= 2)
         {
+            return;
+        }
+
+        if (DocksOneByOne)
+        {
+            if (ColumnUnderPlayer(bottom).Any(window => window.IsVisible))
+            {
+                ShiftColumnUnder(bottom, top - bottom);
+            }
+
             return;
         }
 

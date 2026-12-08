@@ -198,8 +198,8 @@ public static class DockedBlock
     /// <item>A space that's boxed in (on each side of it there's nothing, a window that sizes itself, or one that runs
     /// on past its corner) stays free the same way.</item>
     /// <item>Windows that were joined to the block only through the one that closed move straight over to the block, as
-    /// they are, until they touch it: the nearest first, so none is put over another, and one with no straight way over
-    /// (the block's past its corner) by way of the corner the closed window left.</item>
+    /// they are, until they touch it: the nearest first, so none is put over another. They stay where they are if that
+    /// would take one outside where the block was (off the screen, it might be).</item>
     /// </list>
     /// </summary>
     /// <param name="block">The player and the unlocked windows docked to it, the closing one among them.</param>
@@ -216,7 +216,8 @@ public static class DockedBlock
         var rest = block.Where(window => window.Key != closing).ToList();
         var changes = Filled(block, gone, rest, apart);
         var after = rest.Select(window => changes.TryGetValue(window.Key, out var place) ? window with { At = place } : window).ToList();
-        Rejoin(after, apart, changes, gone.At);
+        var (left, top) = (block.Min(window => window.At.Left), block.Min(window => window.At.Top));
+        Rejoin(after, apart, changes, new TileRect(left, top, block.Max(window => window.At.Right) - left, block.Max(window => window.At.Bottom) - top));
         return changes;
     }
 
@@ -302,13 +303,12 @@ public static class DockedBlock
     /// The windows of <paramref name="after"/> that are no longer joined to the player's block (the window they were
     /// docked through has closed) move straight over to it, together and as they are, the shortest way that brings one
     /// of them against it; into <paramref name="changes"/>. The nearest go first, so the ones beyond them close up
-    /// behind. Windows with no straight way over (the block is past their corner) first move across the room the closed
-    /// window left, into its far corner. They stay where they are if moving would put one over a window.
+    /// behind. They stay where they are if moving would put one over a window, or outside <paramref name="outline"/>
+    /// (where the block was, which is on the screen).
     /// </summary>
-    private static void Rejoin(List<DockedWindow> after, IReadOnlyList<TileRect> apart, Dictionary<string, TileRect> changes, TileRect hole)
+    private static void Rejoin(List<DockedWindow> after, IReadOnlyList<TileRect> apart, Dictionary<string, TileRect> changes, TileRect outline)
     {
         var staying = new HashSet<string>();
-        var crossed = new HashSet<string>();
         for (var round = 0; round < after.Count * 2; round++)
         {
             var player = after.FirstOrDefault(window => window.Kind == TileKind.Player);
@@ -323,11 +323,6 @@ public static class DockedBlock
             foreach (var window in loose.Where(window => !staying.Contains(window.Key) && parts.All(part => !part.Contains(window))))
             {
                 parts.Add(Chain(loose, window));
-            }
-
-            if (parts.Count == 0)
-            {
-                return;
             }
 
             List<DockedWindow>? moving = null;
@@ -360,34 +355,11 @@ public static class DockedBlock
 
             if (moving is null)
             {
-                // No straight way over for any of them: one that was against the closed window crosses the room it left,
-                // if that brings it level or in line with the block.
-                foreach (var part in parts.Where(part => !part.Any(window => crossed.Contains(window.Key))))
-                {
-                    var across = part.Where(window => Spans(window.At, hole) > Near
-                        && (Math.Abs(window.At.Top - hole.Bottom) < Near || Math.Abs(window.At.Bottom - hole.Top) < Near)).Select(window => (TileRect?)window.At).FirstOrDefault();
-                    var down = part.Where(window => SpansDown(window.At, hole) > Near
-                        && (Math.Abs(window.At.Left - hole.Right) < Near || Math.Abs(window.At.Right - hole.Left) < Near)).Select(window => (TileRect?)window.At).FirstOrDefault();
-                    var (x, y) = across is { } under ? (0.0, Math.Abs(under.Top - hole.Bottom) < Near ? -hole.Height : hole.Height)
-                        : down is { } beside ? (Math.Abs(beside.Left - hole.Right) < Near ? -hole.Width : hole.Width, 0.0)
-                        : (0.0, 0.0);
-                    crossed.UnionWith(part.Select(window => window.Key));
-                    if ((x != 0 || y != 0) && part.Select(window => window.At with { Left = window.At.Left + x, Top = window.At.Top + y })
-                            .Any(place => joined.Any(other => SpansDown(place, other.At) > Near || Spans(place, other.At) > Near)))
-                    {
-                        (moving, dx, dy) = (part, x, y);
-                        break;
-                    }
-                }
-
-                if (moving is null)
-                {
-                    return;
-                }
+                return;
             }
 
             var moved = moving.ToDictionary(window => window.Key, window => window.At with { Left = window.At.Left + dx, Top = window.At.Top + dy });
-            if (moved.Values.Any(place => apart.Any(other => other.Overlaps(place))
+            if (moved.Values.Any(place => !place.IsInside(outline) || apart.Any(other => other.Overlaps(place))
                     || after.Any(other => !moved.ContainsKey(other.Key) && other.At.Overlaps(place))))
             {
                 staying.UnionWith(moved.Keys);

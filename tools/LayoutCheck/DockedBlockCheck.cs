@@ -11,12 +11,12 @@ using Lucent.Layout;
 //     1900 by 1000, the equalizer opening with windows already stacked under the player), and no block ends up with
 //     more empty space inside its outline than it had; on a screen big enough for everything, nothing is left out;
 //   - the same from every tidy layout's block, for each window that layout didn't have open, and each of the
-//     layout's own windows closing;
+//     layout's own windows closing (not the equalizer: the apps bring the windows under it up themselves);
 //   - closing each window again leaves no more empty space inside the block's outline than before it opened, with
 //     nothing over another or under its smallest size, and every window still docked to the block;
 //   - walks: from the player alone, with the equalizer, or with the equalizer and the visuals, ten windows opened or
-//     closed at random, any of the open ones closing (the equalizer too, not just the last to open) and opening
-//     again at the size it had. Every opening is checked as above; after every close the windows are all still docked together, none over
+//     closed at random, any of the open ones closing (not just the last to open) and opening again at the size it
+//     had. Every opening is checked as above; after every close the windows are all still docked together, none over
 //     another or under its smallest, and the block has no more empty space inside its outline than before. The
 //     exceptions, where not one window may move and the place stays free for the next window that opens: the window
 //     right under the player; a place that's boxed in (on each side of it there's nothing, a window that sizes itself,
@@ -24,12 +24,10 @@ using Lucent.Layout;
 //     the column can't all be made short enough to end where the column does now;
 //   - closing the library from beside the player, with the visuals right across under both: the visuals draw back
 //     to the player's width;
-//   - closing the equalizer over the visuals that run right across under it and the library: nothing moves (coming
-//     up, the visuals would be over the library);
 //   - closing the library that two windows were docked to, one over the other: the nearer moves over to the player
 //     first and the other closes up behind it, neither over the other;
-//   - closing the visuals over an analyzer made narrower from its left (past the equalizer's corner): the analyzer
-//     moves into the visuals' corner, against the player;
+//   - closing the window that alone joins the player to the rest, at the top of the screen: nothing's moved outside
+//     where the block was (off the screen);
 //   - a window left on its own over a docked one: as the docked one closes, nothing grows or moves in under it;
 //   - each window's usual place from the first layout (player, equalizer, visuals): the queue right under the
 //     equalizer with the visuals running down to its bottom, the library down the left, the analyzer and the video
@@ -119,7 +117,7 @@ internal static class DockedBlockCheck
                     }
 
                     var block = set.Select(window => Docked(window, tidy.Places[window.Key])).ToList();
-                    foreach (var own in set.Where(window => window.Kind != TileKind.Player))
+                    foreach (var own in set.Where(window => window.Kind is not (TileKind.Player or TileKind.Equalizer)))
                     {
                         checkedCount++;
                         CheckClosed(problems, $"Separate windows, {areaName}, {setName}, {style}: closing {own.Kind}", block, own.Key, Empty(block));
@@ -131,7 +129,7 @@ internal static class DockedBlockCheck
                         var name = $"Separate windows, {areaName}, {setName}, {style}: opening {kind}";
                         var result = DockedBlock.Open(area, block, Array.Empty<TileRect>(), windows[kind]);
                         var opened = CheckOpened(problems, name, area, block, Array.Empty<TileRect>(), windows[kind], result, canMove: true);
-                        if (result.LeftOut.Count == 0)
+                        if (result.LeftOut.Count == 0 && kind != TileKind.Equalizer)
                         {
                             CheckClosed(problems, $"{name}, then closing it", opened, windows[kind].Key, Empty(block));
                         }
@@ -453,7 +451,7 @@ internal static class DockedBlockCheck
         var count = 0;
         var random = new Random(20261209);
         var (player, equalizer, visuals) = (windows[TileKind.Player], windows[TileKind.Equalizer], windows[TileKind.Visuals]);
-        var kinds = Opened;
+        var kinds = Opened.Where(kind => kind != TileKind.Equalizer).ToArray();
         foreach (var (areaName, area) in areas)
         {
             if (player.Width > area.Width || player.Height + equalizer.Height > area.Height)
@@ -631,22 +629,6 @@ internal static class DockedBlockCheck
                 $"but {string.Join(", ", drawnBack.Select(entry => $"{entry.Key} goes to {entry.Value}"))}.");
         }
 
-        // The library beside the player, the equalizer under the player, and the visuals right across under them all:
-        // closing the equalizer, the visuals stay where they are (coming up, they'd be over the library), and the
-        // place under the player stays free for the next window.
-        var tallLibraryAt = new TileRect(playerAt.Left - 380, playerAt.Top, 380, player.Height + equalizer.Height);
-        var withStrip = new List<DockedWindow>
-        {
-            Docked(player, playerAt), Docked(equalizer, equalizerAt), Docked(windows[TileKind.Library], tallLibraryAt),
-            Docked(visuals, new TileRect(tallLibraryAt.Left, equalizerAt.Bottom, 380 + player.Width, 240)),
-        };
-        var stripStays = DockedBlock.Close(withStrip, equalizer.Key, none);
-        if (stripStays.Count != 0)
-        {
-            problems.Add("Separate windows, usual places: closing the equalizer over the visuals that run right across under it and the library should move nothing, " +
-                $"but {string.Join(", ", stripStays.Select(entry => $"{entry.Key} goes to {entry.Value}"))}.");
-        }
-
         // Two windows docked only to the library, one over the other with a space between: closing the library, the
         // nearer one moves over to the player and the other closes up behind it, neither over the other.
         var hangingLibraryAt = new TileRect(playerAt.Left - 380, playerAt.Top, 380, 1000);
@@ -664,19 +646,24 @@ internal static class DockedBlockCheck
                 $"but they're at {Describe(closedUp)}.");
         }
 
-        // The analyzer under the visuals, made narrower from its left (so it's past the equalizer's corner): closing the
-        // visuals, it moves up into their corner and over against the player, rather than be left on its own.
-        var narrowAt = new TileRect(visualsAt.Left + 200, visualsAt.Bottom, visualsAt.Width - 200, 240);
-        var withNarrow = new List<DockedWindow>(first) { Docked(windows[TileKind.Analyzer], narrowAt) };
-        var cornered = DockedBlock.Close(withNarrow, visuals.Key, none);
-        if (!cornered.TryGetValue(windows[TileKind.Analyzer].Key, out var corneredAt) || corneredAt != new TileRect(playerAt.Right, playerAt.Top, narrowAt.Width, narrowAt.Height)
-            || cornered.Count != 1)
+        // The player joined to the rest only through the window that closes, at the top of the screen: the rest would
+        // have to move up off the screen to reach it, so they stay where they are.
+        var topLeft = new TileRect(0, 0, player.Width, player.Height);
+        var beyond = new List<DockedWindow>
         {
-            problems.Add("Separate windows, usual places: closing the visuals over a narrower analyzer should move the analyzer up beside the player, " +
-                $"but {string.Join(", ", cornered.Select(entry => $"{entry.Key} goes to {entry.Value}"))}.");
+            Docked(player, topLeft), Docked(windows[TileKind.Video], new TileRect(topLeft.Right, 0, 466, 357)),
+            Docked(visuals, new TileRect(0, 357, topLeft.Right + 466, 363)),
+            Docked(windows[TileKind.Artwork], new TileRect(topLeft.Right + 466, 0, 380, 400)),
+            Docked(windows[TileKind.Queue], new TileRect(topLeft.Right + 466, 400, 380, 320)),
+        };
+        var offScreen = DockedBlock.Close(beyond, windows[TileKind.Video].Key, none).Where(entry => !entry.Value.IsInside(Outline(beyond.Select(window => window.At)))).ToList();
+        if (offScreen.Count > 0)
+        {
+            problems.Add("Separate windows, usual places: closing the video between the player and the rest, at the top of the screen, should move nothing outside where the block was, " +
+                $"but {string.Join(", ", offScreen.Select(entry => $"{entry.Key} goes to {entry.Value}"))}.");
         }
 
-        return 15;
+        return 14;
     }
 
     /// <summary>Windows apart from the block, and a player that can't move.</summary>
