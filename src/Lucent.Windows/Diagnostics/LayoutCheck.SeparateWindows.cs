@@ -13,9 +13,9 @@ namespace Lucent;
 /// equalizer closes (the queue under it takes its room) and opens again, right under the player, still flush, and
 /// every window is back where it was. The
 /// player's minimized and brought back: every window is where it was (Windows hides the player's windows by itself
-/// meanwhile, which mustn't count as closing them). A window Lucent left on its own docks again the next time it
-/// opens, and so does one it left partly off the edge of the screen; one the user put somewhere by hand opens there
-/// again. On a screen too small for every window to dock
+/// meanwhile, which mustn't count as closing them, so quitting while minimized still opens them all next time). A
+/// window Lucent left on its own docks again the next time it opens, and so does one it left partly off the edge of
+/// the screen; one the user put somewhere by hand opens there again. On a screen too small for every window to dock
 /// (DockedBlock finds no place), the ones that can't are let off, and so is ending flush from then on; a screen of
 /// 1900 by 950 or more has room for them all. The Mac app checks the same.
 /// </summary>
@@ -73,6 +73,10 @@ public partial class MainWindow
             }
         }
 
+        // Closing one is what counts as closing it: the queue doesn't open next time.
+        var withoutQueue = WouldReopen();
+        lines.Add($"{(!withoutQueue.Contains("queue") ? "ok" : "MISMATCH")} {label}: with the queue closed, open next time: {withoutQueue}");
+
         ToggleWindowOf(TileKind.Queue);
         var again = DockedLast;
         await Task.Delay(TimeSpan.FromMilliseconds(1500));
@@ -105,9 +109,14 @@ public partial class MainWindow
         // The player minimized and back again. Windows hides the windows that belong to it by itself meanwhile, which
         // isn't closing them: nothing's re-arranged, and they're all where they were.
         var before = PlacesNow().Where(entry => !entry.Value.IsEmpty).ToList();
+        var openBefore = OpenNow();
         WindowState = WindowState.Minimized;
         await Task.Delay(TimeSpan.FromMilliseconds(1500));
         var minimized = WindowState == WindowState.Minimized;
+
+        // Quitting from the taskbar now would save them as they are: every one of them still open, for next time.
+        var reopen = WouldReopen();
+        lines.Add($"{(reopen == openBefore ? "ok" : "MISMATCH")} {label}: quitting while minimized, open next time: {reopen} (open before minimizing: {openBefore})");
         WindowState = WindowState.Normal;
         await Task.Delay(TimeSpan.FromMilliseconds(2000));
         var after = PlacesNow();
