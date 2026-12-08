@@ -69,6 +69,14 @@ public sealed partial class AppUpdater
     // requests an hour from one address, and a check uses two or three.
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(4);
 
+    // How long a download may go without getting any further before Lucent drops it and starts it again.
+    // A connection to GitHub can go quiet without closing, and Velopack waits on it without limit: the
+    // update never arrives, "Downloading…" stays up, and every later check queues behind it. There's one
+    // window for each attempt, and they lengthen, so a slow connection that takes minutes over each
+    // hundredth of a build still gets there.
+    private static readonly TimeSpan[] StallWindows =
+        [TimeSpan.FromSeconds(90), TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(15)];
+
     /// <summary>
     /// Raised on a background thread once a newer build has downloaded and is ready to install. It's
     /// raised again if an even newer build arrives before that one is installed.
@@ -80,6 +88,12 @@ public sealed partial class AppUpdater
     /// build and starts downloading it.
     /// </summary>
     public event Action<string>? Downloading;
+
+    /// <summary>
+    /// Raised on a background thread as that download goes: the version, and how far along it is, from
+    /// 0 to 100. A download that had to start again goes back to 0.
+    /// </summary>
+    public event Action<string, int>? DownloadProgress;
 
     /// <summary>False for Lucent run from the zip, which can't update itself.</summary>
     public bool IsInstalled => _stable.IsInstalled;
@@ -140,6 +154,11 @@ public sealed partial class AppUpdater
                 ? new UpdateCheckResult(UpdateCheckOutcome.UpToDate)
                 : new UpdateCheckResult(UpdateCheckOutcome.Ready, ready);
         }
+        catch (UpdateDownloadException ex)
+        {
+            ErrorLog.Write("Downloading an update", ex);
+            return new UpdateCheckResult(UpdateCheckOutcome.DownloadFailed, ex.Version);
+        }
         catch (Exception ex)
         {
             ErrorLog.Write("Checking for updates", ex);
@@ -178,7 +197,7 @@ public sealed partial class AppUpdater
                 Downloading?.Invoke(version);
             }
 
-            await manager.DownloadUpdatesAsync(update).ConfigureAwait(false);
+            await DownloadAsync(manager, update, announceDownload).ConfigureAwait(false);
             _downloaded = update.TargetFullRelease;
             _downloadedWith = manager;
             _downloadedFrom = await ReleaseSourceAsync(manager == _everyBuild).ConfigureAwait(false);
@@ -189,6 +208,63 @@ public sealed partial class AppUpdater
         finally
         {
             _checking.Release();
+        }
+    }
+
+    /// <summary>
+    /// Downloads the update, starting it again if it stalls or the connection drops. With
+    /// <paramref name="announce"/> it raises <see cref="DownloadProgress"/> as it goes. Throws
+    /// <see cref="UpdateDownloadException"/> once every attempt has failed.
+    /// </summary>
+    private async Task DownloadAsync(UpdateManager manager, UpdateInfo update, bool announce)
+    {
+        var version = update.TargetFullRelease.Version.ToString();
+        for (var attempt = 0; ; attempt++)
+        {
+            var window = StallWindows[attempt];
+            using var stalled = new CancellationTokenSource(window);
+            var reached = -1;
+            try
+            {
+                await manager.DownloadUpdatesAsync(update, percent =>
+                {
+                    if (percent == reached)
+                    {
+                        return;
+                    }
+
+                    // It got further, so it hasn't stalled: the wait starts over.
+                    reached = percent;
+                    try
+                    {
+                        stalled.CancelAfter(window);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // A last report after the download ended.
+                    }
+
+                    if (announce)
+                    {
+                        DownloadProgress?.Invoke(version, Math.Clamp(percent, 0, 100));
+                    }
+                }, stalled.Token).ConfigureAwait(false);
+                return;
+            }
+            catch (Exception ex) when (attempt + 1 < StallWindows.Length && !_applying)
+            {
+                ErrorLog.Write("Downloading an update (it starts again)", ex);
+            }
+            catch (Exception ex)
+            {
+                throw new UpdateDownloadException(version, ex);
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            if (announce)
+            {
+                DownloadProgress?.Invoke(version, 0);
+            }
         }
     }
 
@@ -391,8 +467,19 @@ public enum UpdateCheckOutcome
     /// <summary>Lucent isn't installed (it was run from the zip), so it can't update itself.</summary>
     NotInstalled,
 
-    /// <summary>GitHub couldn't be reached, or the download failed.</summary>
+    /// <summary>GitHub couldn't be reached.</summary>
     Failed,
+
+    /// <summary>A newer build was found, but its download stalled or failed each time it was tried.</summary>
+    DownloadFailed,
+}
+
+/// <summary>An update that was found but couldn't be downloaded, after every attempt.</summary>
+public sealed class UpdateDownloadException(string version, Exception inner)
+    : Exception($"Lucent {version} couldn't be downloaded.", inner)
+{
+    /// <summary>The version that didn't arrive.</summary>
+    public string Version { get; } = version;
 }
 
 /// <summary>The outcome of a check for updates, and the version waiting to install when there is one.</summary>

@@ -3,6 +3,7 @@
 ## Updates
 
 - Velopack checks 20 s after start, then every 4 hours, downloads in the background, and installs when Lucent closes.
+- A download that gets no further for a while is dropped and started again (`AppUpdater.DownloadAsync`): up to three attempts, allowed 90 s, 4 min, then 15 min without progress. A connection to GitHub can go quiet without closing, and Velopack would wait on it without limit, with "Downloading…" left showing. A check asked for in Options > Updates shows the download's percentage, and says so if the build still didn't arrive ("didn't finish downloading"); the background check tries again four hours later.
 - **Install updates automatically** (Options > Updates, default on). On: no title-bar UPDATE button, the update just installs when Lucent closes (a busy day of merges used to bring the button back after every build); Options > Updates still shows "ready", what's new and "Restart and install". Off: it downloads, shows the UPDATE button and "ready", and installs only on "Restart and install".
 - Windows: before handing over an install, Lucent closes File Explorer windows showing a folder inside its program folder (`ExplorerWindows.CloseInside`). One open there (Show shader on a built-in visual opens one in `current\Presets`) made every install fail with Access denied and reopen the old build. Mac doesn't need it: Finder doesn't stop the app bundle being replaced.
 - **Channels:** stable (default) or every build. Until the first stable release exists, everyone follows the "latest" build.
