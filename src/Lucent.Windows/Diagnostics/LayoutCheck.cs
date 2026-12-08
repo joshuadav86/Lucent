@@ -685,6 +685,7 @@ public partial class MainWindow
         var frame = OnScreen(this);
         var before = PlacesNow();
         lines.Add($"skins {label}: before, " + DescribeAll(before) + (single ? $", the single window at {Describe(frame)}" : string.Empty));
+        var looks = 4;
         foreach (var skin in SkinsToCheck)
         {
             ChooseSkin(skin);
@@ -742,6 +743,14 @@ public partial class MainWindow
 
             if (EqualizerWindow.Current is { IsVisible: true } equalizer)
             {
+                // The equalizer takes its height after the skin's type has been measured, which a busy machine can
+                // still be getting to: before calling the height wrong, the check waits and looks again. The looks are
+                // shared by all the skins, so a height that stays wrong doesn't use up the check's time.
+                for (; looks > 0 && Math.Abs(equalizer.HeightNeeded - equalizer.Height) > 2; looks--)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1.5));
+                }
+
                 var needs = equalizer.HeightNeeded;
                 lines.Add($"{(Math.Abs(needs - equalizer.Height) <= 2 ? "ok" : "MISMATCH")} {name}: the equalizer is {equalizer.Height:0} tall, its sliders need {needs:0}");
             }

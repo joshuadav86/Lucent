@@ -173,7 +173,7 @@ internal static partial class LayoutCheck
 
     /// <summary>The player and every window of its that macOS shows, and where each is.</summary>
     private static List<(Window Window, string Name, Rect At)> ShownWindows(MainWindow main) =>
-        new Window[] { main }.Concat(main.OwnedWindows.Where(IsOnScreen))
+        new Window[] { main }.Concat(WindowsOf(main).Where(IsOnScreen))
             .Select(window => (Window: window, Name: window == main ? "player" : window.Title ?? "window", At: Placement.BoundsOf(window)))
             .Where(entry => entry.At.Width > 0 && entry.At.Height > 0)
             .ToList();
