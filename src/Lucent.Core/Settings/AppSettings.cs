@@ -646,6 +646,7 @@ public sealed class AppSettings
         ["Ember Terraces"] = "Phosphor Terraces",
         ["Sakura Storm"] = "Flourish",
         ["Cardioid Loom"] = "Lidar Street",
+        ["Bead Curtain"] = "Chrome Taffy",
         ["Winamp Classic Spectrum"] = "Classic Spectrum",
         ["Winamp Classic Oscilloscope"] = "Classic Oscilloscope",
     };
