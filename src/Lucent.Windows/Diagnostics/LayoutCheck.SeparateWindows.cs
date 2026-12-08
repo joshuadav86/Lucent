@@ -10,6 +10,7 @@ namespace Lucent;
 /// together, the queue, the library, the artwork, and the analyzer open one at a time: each is shown, on the screen,
 /// over no other window, and attached to the others, and the windows still end flush, one clean block. The analyzer
 /// and the queue then close (the windows beside them take the room back, still flush) and the queue opens again. The
+/// equalizer closes (the queue under it takes its room) and opens again, right under the player, still flush. The
 /// player's minimized and brought back: every window is where it was (Windows hides the player's windows by itself
 /// meanwhile, which mustn't count as closing them). A window Lucent left on its own docks again the next time it
 /// opens; one the user put somewhere by hand opens there again. On a screen too small for every window to dock
@@ -74,6 +75,19 @@ public partial class MainWindow
         var again = DockedLast;
         await Task.Delay(TimeSpan.FromMilliseconds(1500));
         lines.AddRange(SeparateWindowLines($"{label}: the queue opens again", OpenWindow(TileKind.Queue), opens: true, again, roomy, flush &= again));
+
+        // The equalizer closes and opens again: it leaves the block like any other window (the one under it takes its
+        // room), and goes back in right under the player, the windows there moving down for it.
+        if (OpenWindow(TileKind.Equalizer) is not null)
+        {
+            ToggleWindowOf(TileKind.Equalizer);
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            lines.AddRange(SeparateWindowLines($"{label}: the equalizer closes", null, opens: false, docked: true, roomy, flush));
+            ToggleWindowOf(TileKind.Equalizer);
+            var under = DockedLast;
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            lines.AddRange(SeparateWindowLines($"{label}: the equalizer opens again", OpenWindow(TileKind.Equalizer), opens: true, under, roomy, flush &= under));
+        }
 
         // The player minimized and back again. Windows hides the windows that belong to it by itself meanwhile, which
         // isn't closing them: nothing's re-arranged, and they're all where they were.

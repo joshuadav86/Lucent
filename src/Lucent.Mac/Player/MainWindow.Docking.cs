@@ -32,9 +32,18 @@ public partial class MainWindow
     /// </summary>
     private readonly Dictionary<Window, (TileRect Place, long At)> _justPut = new();
 
-    /// <summary>Whether windows dock onto the player's block one at a time now: separate windows, on the screen as usual.</summary>
-    private bool DocksOneByOne => !InSingleWindow && !_settings.LucentFullScreen && !_placingLayout && !IsShuttingDown
+    /// <summary>
+    /// Whether windows dock onto the player's block one at a time now: separate windows, on the screen as usual, and
+    /// not as Lucent starts, when every window goes back as it was.
+    /// </summary>
+    private bool DocksOneByOne => !InSingleWindow && !_settings.LucentFullScreen && !_placingLayout && !IsShuttingDown && !_openingWindows
         && IsLoaded && WindowState == WindowState.Normal;
+
+    /// <summary>Whether DockedBlock has only just put windows in place: they're in line already, and may not be the size they've been given yet.</summary>
+    private bool JustPutSome => _justPut.Values.Any(put => Environment.TickCount64 - put.At < 400);
+
+    /// <summary>Whether a window fills its screen (zoomed, or full screen on its own), or is minimized: it's no part of the block then, and nothing's kept clear of it.</summary>
+    private bool FillsScreen(Window window) => window.WindowState != WindowState.Normal || window == _visuals && _visuals.IsFullscreen || FullScreen.Fills(window);
 
     /// <summary>The name a window's place is kept under, which is its key in the block too.</summary>
     private static string BlockNameOf(Window window) => WindowLocks.NameOf(window) ?? TileKindOf(window).ToString()!;
@@ -123,8 +132,7 @@ public partial class MainWindow
     private (List<(Window Window, DockedWindow Docked)> Block, List<TileRect> Apart) BlockNow(IReadOnlyCollection<Window> without, Window? leaving = null)
     {
         var shown = TiledWindows()
-            .Where(entry => entry.Window != this && entry.Window != leaving && !without.Contains(entry.Window)
-                && entry.Window.WindowState == WindowState.Normal && !(entry.Window == _visuals && _visuals.IsFullscreen))
+            .Where(entry => entry.Window != this && entry.Window != leaving && !without.Contains(entry.Window) && !FillsScreen(entry.Window))
             .ToList();
         if (leaving is not null)
         {
@@ -161,8 +169,7 @@ public partial class MainWindow
     private bool DockIntoBlock(Window window, IReadOnlyCollection<Window>? stillToCome = null)
     {
         DockedLast = false;
-        if (!DocksOneByOne || WindowLocks.Holds(window) || window.WindowState != WindowState.Normal
-            || window == _visuals && _visuals.IsFullscreen
+        if (!DocksOneByOne || WindowLocks.Holds(window) || FillsScreen(window)
             || TileKindOf(window) is not { } kind || kind is TileKind.Player or TileKind.Radio or TileKind.Editor)
         {
             return false;
@@ -198,15 +205,13 @@ public partial class MainWindow
     /// <summary>
     /// A docked window has closed (or is closing): the windows of the block that take up the room it leaves do so,
     /// and any that were docked through it move over to the block (DockedBlock.Close), so the block stays one clean
-    /// shape. Nothing happens for a window that was on its own or locked, or the equalizer, which the windows under it
-    /// see to (CloseEqualizerGap).
+    /// shape. Nothing happens for a window that was on its own or locked.
     /// </summary>
     /// <returns>Whether any window moved or changed size.</returns>
     private bool LeaveBlock(Window window)
     {
-        if (!DocksOneByOne || _openingWindows || WindowLocks.IsLocked(window) || window.WindowState != WindowState.Normal
-            || window == _visuals && _visuals.IsFullscreen
-            || TileKindOf(window) is not { } kind || kind is TileKind.Player or TileKind.Equalizer or TileKind.Radio or TileKind.Editor)
+        if (!DocksOneByOne || WindowLocks.IsLocked(window) || FillsScreen(window)
+            || TileKindOf(window) is not { } kind || kind is TileKind.Player or TileKind.Radio or TileKind.Editor)
         {
             return false;
         }
