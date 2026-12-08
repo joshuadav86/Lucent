@@ -54,6 +54,15 @@ internal static partial class LayoutCheck
         var roomy = screen.Width >= 1900 && screen.Height >= 950;
         lines.Add($"{label}: to start with, on a screen of {Describe(screen)}: {DescribeShown(main)}");
 
+        // D with the queue and the library closed: each is remembered as docked, so it docks as it opens wherever it
+        // waits meanwhile (the library waits on the player's left, which can be past the screen's edge, or on the
+        // next screen along, where it once opened again).
+        foreach (var kind in new[] { TileKind.Queue, TileKind.Library })
+        {
+            var docks = main.RemembersDocked(kind);
+            lines.Add($"{(docks ? "ok" : "MISMATCH")} {label}: after D, the closed {NameOfKind(kind)} {(docks ? "is" : "isn't")} remembered as docked");
+        }
+
         // Each opens docked onto the player's block.
         var flush = true;
         foreach (var kind in kinds)

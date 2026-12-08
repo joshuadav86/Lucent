@@ -52,6 +52,15 @@ public partial class MainWindow
         var roomy = screen.Width >= 1900 && screen.Height >= 950;
         lines.Add($"{label}: to start with, on a screen of {Describe(screen)}: {DescribeAll(PlacesNow())}");
 
+        // D with the queue and the library closed: each is remembered as docked, so it docks as it opens wherever it
+        // waits meanwhile (the library waits on the player's left, which can be past the screen's edge, or on the
+        // next screen along, where it once opened again).
+        foreach (var kind in new[] { TileKind.Queue, TileKind.Library })
+        {
+            var docks = RemembersDocked(kind);
+            lines.Add($"{(docks ? "ok" : "MISMATCH")} {label}: after D, the closed {NameOfKind(kind)} {(docks ? "is" : "isn't")} remembered as docked");
+        }
+
         // Each opens docked onto the player's block.
         var flush = true;
         foreach (var kind in kinds)
@@ -145,7 +154,8 @@ public partial class MainWindow
         // So does one Lucent left partly off the edge of the screen, its middle past the edge (a closed library waits
         // on the player's left after D, which on a small screen is there): that's no other screen it was left on, so
         // it doesn't open there again. Only with one screen, where past the edge is no screen for certain.
-        if (OpenWindow(TileKind.Library) is { } offEdge && SystemParameters.VirtualScreenWidth <= SystemParameters.PrimaryScreenWidth + 1)
+        if (OpenWindow(TileKind.Library) is { } offEdge && SystemParameters.VirtualScreenWidth <= SystemParameters.PrimaryScreenWidth + 1
+            && SystemParameters.VirtualScreenHeight <= SystemParameters.PrimaryScreenHeight + 1)
         {
             PutAside(offEdge, screen.Left - 240, screen.Top + 60, 360, 300);
             await Task.Delay(TimeSpan.FromSeconds(1));

@@ -93,14 +93,18 @@ public partial class MainWindow
 
     /// <summary>
     /// D and Reset to default layout put every window back together: after them no window counts as put somewhere by
-    /// hand, the closed ones included, so each opens docked again.
+    /// hand or left apart, the closed ones included, so each opens docked again. A closed window keeps what's
+    /// remembered about it, and a closed library waits on the player's left, which can be past the screen's edge or
+    /// on the next screen along: remembered as docked, it docks from there as it opens. The windows that are shown
+    /// are remembered afresh once they're arranged.
     /// </summary>
     private void ForgetPlacedByHand()
     {
         _movedByHand.Clear();
-        foreach (var place in _settings.Windows.Values)
+        foreach (var (name, place) in _settings.Windows)
         {
             place.ByHand = false;
+            place.Docked = name != "Player";
         }
     }
 
@@ -244,6 +248,14 @@ public partial class MainWindow
 
     /// <summary>For the layout check: whether the window that opened last was docked onto the player's block (DockedBlock found it a place).</summary>
     internal bool DockedLast { get; private set; }
+
+    /// <summary>
+    /// For the layout check: whether the closed queue or library is remembered as docked and not put somewhere by hand
+    /// (or isn't remembered at all), so it docks as it opens, wherever it waits meanwhile.
+    /// </summary>
+    internal bool RemembersDocked(TileKind kind) =>
+        !_settings.Windows.TryGetValue((kind == TileKind.Queue ? (ToolWindow)_queue : _libraryWindow).PlacementName, out var saved)
+        || saved.Docked && !saved.ByHand;
 
     /// <summary>For the layout check: the queue, library, visuals, equalizer, artwork, or analyzer, if it's open.</summary>
     internal Window? OpenWindow(TileKind kind) => kind switch
