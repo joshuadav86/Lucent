@@ -62,6 +62,7 @@ internal static partial class LayoutCheck
                 {
                     _diaryHost ??= main.GetVisualDescendants().OfType<VisualizerHost>().FirstOrDefault()
                         ?? visuals.GetVisualDescendants().OfType<VisualizerHost>().FirstOrDefault();
+                    NoteMessages();
                     Interlocked.Exchange(ref _answeredAt, DiaryClock.ElapsedMilliseconds);
                 });
             }

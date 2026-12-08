@@ -29,7 +29,7 @@ internal static partial class LayoutCheck
         var size = Placement.SizeOf(visuals);
         visuals.MoveTo(Math.Max(work.X, work.Right - size.Width), work.Y);
         await Task.Delay(TimeSpan.FromSeconds(1));
-        var before = main.OwnedWindows.Where(IsOnScreen).ToList();
+        var before = WindowsOf(main).Where(IsOnScreen).ToList();
         var playerBefore = Placement.BoundsOf(main);
 
         var steps = new (string Name, Action Change)[]
@@ -58,7 +58,7 @@ internal static partial class LayoutCheck
                     found.Add($"MISMATCH {name}: the {window.Title} window isn't shown any more");
                 }
 
-                var shown = new Window[] { main }.Concat(main.OwnedWindows.Where(IsOnScreen))
+                var shown = new Window[] { main }.Concat(WindowsOf(main).Where(IsOnScreen))
                     .Select(window => (Name: window == main ? "player" : window.Title ?? "window", At: Placement.BoundsOf(window)))
                     .ToList();
 

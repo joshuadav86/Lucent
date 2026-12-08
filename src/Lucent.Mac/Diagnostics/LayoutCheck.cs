@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -104,6 +105,9 @@ internal static partial class LayoutCheck
             lines.Add($"MISMATCH the check failed: {ex}");
         }
 
+        NoteMessages();
+        failed |= MessagesSeen.Count > 0;
+        lines.AddRange(MessagesSeen.Values);
         lines.Add(DiarySummary());
         lines.Add(failed ? "FAILED" : "PASSED");
         await File.WriteAllLinesAsync(file, lines);
@@ -601,7 +605,7 @@ internal static partial class LayoutCheck
         // Folded, the windows go where the panels would be with the equalizer unfolded, which is where the app puts them;
         // and with the player's column made wider, where they'd be with it the player's own width.
         var placesForWindows = main.PlacesForWindows();
-        var panels = main.OwnedWindows.Select(window => (Window: window, Panel: (fold || playerLines) && placesForWindows.TryGetValue(window, out var place) ? place : PanelOnScreen(main, window)))
+        var panels = WindowsOf(main).Select(window => (Window: window, Panel: (fold || playerLines) && placesForWindows.TryGetValue(window, out var place) ? place : PanelOnScreen(main, window)))
             .Where(entry => entry.Panel is not null)
             .ToDictionary(entry => entry.Window, entry => entry.Panel!.Value);
         lines.Add($"{label}: the single window at {Describe(frame)} on a screen of {Describe(screen)}, panels: " +
@@ -795,7 +799,7 @@ internal static partial class LayoutCheck
         var playerWidth = main.ActualWidth();
         var putBack = main.OpenOnlyQueue(equalizer: true);
         await Task.Delay(TimeSpan.FromSeconds(2));
-        var windows = new Window[] { main }.Concat(main.OwnedWindows.Where(IsOnScreen)).ToList();
+        var windows = new Window[] { main }.Concat(WindowsOf(main).Where(IsOnScreen)).ToList();
         SingleWindow.Toggle?.Invoke();
         await Task.Delay(TimeSpan.FromSeconds(2));
         var before = Placement.BoundsOf(main);
@@ -895,7 +899,7 @@ internal static partial class LayoutCheck
         var playerNow = Placement.BoundsOf(main);
         lines.Add($"{(Math.Abs(playerNow.Width - playerWidth) <= 4 ? "ok" : "MISMATCH")} {label}, single window off: the player is {playerNow.Width:0} wide, was {playerWidth:0}");
         // The windows under the player (the equalizer, and the queue unless a short screen put it beside them) as wide as it.
-        foreach (var window in main.OwnedWindows.Where(IsOnScreen).Where(window => Placement.BoundsOf(window).Y >= playerNow.Bottom - 4))
+        foreach (var window in WindowsOf(main).Where(IsOnScreen).Where(window => Placement.BoundsOf(window).Y >= playerNow.Bottom - 4))
         {
             var at = Placement.BoundsOf(window);
             var flush = Math.Abs(at.X - playerNow.X) <= 4 && Math.Abs(at.Width - playerNow.Width) <= 4;
@@ -923,6 +927,7 @@ internal static partial class LayoutCheck
         var single = SingleWindow.IsOn();
         var before = PlacesNow(main, visuals);
         lines.Add($"skins {label}: before, " + DescribeAll(before));
+        var looks = 4;
         foreach (var skin in SkinsToCheck)
         {
             Doing($"skins {label}: {skin}");
@@ -976,6 +981,14 @@ internal static partial class LayoutCheck
 
             if (EqualizerWindow.Current is { IsVisible: true } equalizer)
             {
+                // The equalizer takes its height after the skin's type has been measured, which a busy machine can
+                // still be getting to: before calling the height wrong, the check waits and looks again. The looks are
+                // shared by all the skins, so a height that stays wrong doesn't use up the check's time.
+                for (; looks > 0 && Math.Abs(equalizer.HeightNeeded - equalizer.Height) > 2; looks--)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1.5));
+                }
+
                 var needs = equalizer.HeightNeeded;
                 lines.Add($"{(Math.Abs(needs - equalizer.Height) <= 2 ? "ok" : "MISMATCH")} {name}: the equalizer is {equalizer.Height:0} tall, its sliders need {needs:0}");
             }
@@ -993,7 +1006,7 @@ internal static partial class LayoutCheck
     private static List<string> CheckFlush(Window main, string label, IEnumerable<Window>? only = null)
     {
         var lines = new List<string>();
-        var shown = new[] { main }.Concat((only ?? main.OwnedWindows).Where(IsOnScreen))
+        var shown = new[] { main }.Concat((only ?? WindowsOf(main)).Where(IsOnScreen))
             .Select(window => (Window: window, Name: window == main ? "player" : window.Title ?? "window", At: Placement.BoundsOf(window)))
             .Where(entry => entry.At.Width > 0 && entry.At.Height > 0)
             .ToList();
@@ -1168,7 +1181,7 @@ internal static partial class LayoutCheck
     private static async Task<List<string>> CheckMinimizeAsync(Window main)
     {
         var lines = new List<string>();
-        var others = main.OwnedWindows.Where(window => window.IsVisible).ToList();
+        var others = WindowsOf(main).Where(window => window.IsVisible).ToList();
         main.WindowState = WindowState.Minimized;
         await Task.Delay(TimeSpan.FromSeconds(3));
         foreach (var window in others)
@@ -1187,6 +1200,32 @@ internal static partial class LayoutCheck
         }
 
         return lines;
+    }
+
+    /// <summary>
+    /// The windows round the player. A message box of Lucent's ("Playback stopped because of an audio device error",
+    /// say) is the player's too while it's open, but it's no part of the layout: it's left out here, and
+    /// <see cref="NoteMessages"/> reports it.
+    /// </summary>
+    private static IEnumerable<Window> WindowsOf(Window main) => main.OwnedWindows.Where(window => window is not MessageWindow);
+
+    // Lucent's message boxes seen open during the check, each with its line for the results. Read and written on the
+    // UI thread only.
+    private static readonly Dictionary<MessageWindow, string> MessagesSeen = new();
+
+    /// <summary>
+    /// Notes any message box Lucent has open: when it was first seen, what the check was doing then, and what it says.
+    /// Nothing should ask for an answer while the check runs, so each is a mismatch of its own. Counted among the
+    /// windows, one box read as every layout being out of line, with nothing to say what the box was.
+    /// </summary>
+    private static void NoteMessages()
+    {
+        var open = (Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Windows.OfType<MessageWindow>() ?? [];
+        foreach (var box in open.Where(box => box.IsVisible && !MessagesSeen.ContainsKey(box)))
+        {
+            var says = string.Join(' ', $"{box.Heading.Text}: {box.Body.Text}".Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            MessagesSeen[box] = $"MISMATCH a message opened during the check, first seen {DiaryClock.Elapsed.TotalSeconds:0} s in ({_doing}): \"{says}\"";
+        }
     }
 
     /// <summary>Whether macOS shows the window: up on a screen, not hidden or down in the Dock.</summary>
