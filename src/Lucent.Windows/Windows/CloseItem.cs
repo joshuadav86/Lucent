@@ -21,9 +21,9 @@ public static class CloseItem
     /// <summary>Closes a window as its X does.</summary>
     public static void Close(Window window)
     {
-        if (window is ToolWindow)
+        if (window is ToolWindow tool)
         {
-            window.Hide();
+            tool.Hide();
         }
         else
         {

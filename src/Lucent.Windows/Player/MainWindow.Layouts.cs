@@ -151,6 +151,8 @@ public partial class MainWindow
         LeaveSingleWindow();
         LeaveLucentFullScreen(putBack: false);
         RestoreAllWindows();
+        // Every window gets the layout's place at the end, so the ones that open and close on the way aren't docked one at a time.
+        _placingLayout = true;
         // Unlocked while they move; the layout's own locks go on once they're in place.
         foreach (var window in Application.Current.Windows.Cast<Window>().ToList())
         {
@@ -176,6 +178,7 @@ public partial class MainWindow
         {
             var kept = SavedLayouts.Copy(place);
             kept.Docked = false;
+            kept.ByHand = true;
             _settings.Windows[name] = kept;
         }
 
@@ -215,6 +218,7 @@ public partial class MainWindow
 
     private void FinishOpeningLayout(SavedLayout layout, Dictionary<string, WindowBounds> places)
     {
+        _placingLayout = false;
         if (IsShuttingDown)
         {
             return;
@@ -238,6 +242,15 @@ public partial class MainWindow
             else
             {
                 Place(window, place.Left, place.Top, place.Width, place.Height);
+            }
+        }
+
+        // A layout's places count as chosen by hand: a window it keeps apart from the player opens there again.
+        foreach (var name in places.Keys)
+        {
+            if (_settings.Windows.TryGetValue(name, out var kept))
+            {
+                kept.ByHand = true;
             }
         }
 

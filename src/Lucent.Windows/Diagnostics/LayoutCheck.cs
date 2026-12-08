@@ -26,7 +26,9 @@ namespace Lucent;
 /// window too short for all three, so one waits out of sight, and switches single window off: every window has a place,
 /// flush with the rest (CheckOutOfSightAsync). Then it picks a classic skin with every window out in a
 /// single window, which stays one with each panel in the skin, and gets its width back after narrowing to the player's
-/// column (CheckClassicAsync). The Mac app checks the same in its own LayoutCheck.
+/// column (CheckClassicAsync). Then, as separate windows, the queue, library, artwork, and analyzer open one at a time,
+/// each docked onto the player's block and the block still flush, and close again (CheckSeparateWindowsAsync). The Mac
+/// app checks the same in its own LayoutCheck.
 /// Last of all, the visuals and the analyzer go full screen and must cover the taskbar (CheckFullScreenCoversTaskbarAsync).
 /// </summary>
 public partial class MainWindow
@@ -222,6 +224,10 @@ public partial class MainWindow
 
             // A classic skin picked in the single window, which stays one (2026-11-14), and Lucent's own player back.
             lines.AddRange(await CheckClassicAsync());
+
+            // Separate windows: each window that opens docks onto the player's block, and the block stays one clean
+            // shape as they open and close (2026-12-08, CheckSeparateWindowsAsync).
+            lines.AddRange(await CheckSeparateWindowsAsync());
 
             // The visuals and the analyzer full screen cover the taskbar too, and come back with their title bars.
             lines.AddRange(await CheckFullScreenCoversTaskbarAsync());

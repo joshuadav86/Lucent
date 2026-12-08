@@ -105,7 +105,14 @@ public partial class MainWindow : Window
         _libraryWindow = new LibraryWindow();
 
         _snapper = new WindowSnapper(this);
-        _snapper.MoveFinished += (_, _) => SavePlacements();
+        _snapper.MovedByHand += window => _movedByHand.Add(window);
+        // Dropped on another window, the two change places: that one was put where it is by hand as well.
+        _snapper.Swapped += (dragged, other) => _movedByHand.UnionWith(new[] { dragged, other });
+        _snapper.MoveFinished += (_, _) =>
+        {
+            SavePlacements();
+            _movedByHand.Clear();
+        };
         _snapper.MoveFinished += (_, _) => OnPlayerResizeFinished();
         _snapper.FitsPlayer = window => window is EqualizerWindow;
         SnapEveryWindow();
@@ -184,7 +191,7 @@ public partial class MainWindow : Window
             {
                 if (e.Property == IsVisibleProperty)
                 {
-                    OnToolWindowVisibilityChanged();
+                    OnToolWindowVisibilityChanged(window);
                 }
             };
         }
@@ -517,7 +524,9 @@ public partial class MainWindow : Window
         var free = TiledWindows().Select(entry => entry.Window).Where(window => window != this && !column.Contains(window)
             && window.WindowState == WindowState.Normal && !WindowLocks.IsLocked(window) && !(window == _visuals && _visuals.IsFullscreen)
             && window.CanResize).ToList();
-        foreach (var last in free.Where(window => Math.Abs(window.Top() + Placement.SizeOf(window).Height - was) < 2).ToList())
+        var ended = free.Where(window => Math.Abs(window.Top() + Placement.SizeOf(window).Height - was) < 2).ToList();
+        var stacks = new List<(List<Window> Stack, List<double> Heights)>();
+        foreach (var last in ended)
         {
             // The stack it ends: it, the one just over it (in line with it and as wide), and so on up.
             var stack = new List<Window> { last };
@@ -537,11 +546,25 @@ public partial class MainWindow : Window
                 heights[i] = height;
             }
 
-            if (Math.Abs(change) >= 0.5)
+            if (Math.Abs(change) < 0.5)
             {
-                continue;
+                stacks.Add((stack, heights));
             }
+        }
 
+        // The windows that start where the column ended, under it or under the ones that ended there (one right across
+        // the block's bottom, say): their tops follow too, and they keep their bottoms. With any of those it's every
+        // window or none, or one would be left over another, or short of it.
+        var under = free.Where(window => Math.Abs(window.Top() - was) < 2
+            && ended.Select(Placement.BoundsOf).Append(new Rect(Left, Top, ActualWidth, ActualHeight)).Any(over =>
+                Math.Min(over.Right, window.Left() + Placement.SizeOf(window).Width) - Math.Max(over.Left, window.Left()) > 2)).ToList();
+        if (under.Count > 0 && (stacks.Count < ended.Count || under.Any(window => Placement.SizeOf(window).Height - (now - was) < window.MinHeight - 0.5)))
+        {
+            return;
+        }
+
+        foreach (var (stack, heights) in stacks)
+        {
             var top = stack[^1].Top();
             for (var i = stack.Count - 1; i >= 0; i--)
             {
@@ -549,6 +572,13 @@ public partial class MainWindow : Window
                 stack[i].Height = heights[i];
                 top += heights[i];
             }
+        }
+
+        foreach (var window in under)
+        {
+            var height = Placement.SizeOf(window).Height;
+            window.SetTop(now);
+            window.Height = height - (now - was);
         }
     }
 
@@ -558,16 +588,24 @@ public partial class MainWindow : Window
     /// </summary>
     private List<Window> ColumnUnderPlayer(double edge)
     {
-        var candidates = new List<Window> { _queue, _libraryWindow, _visuals };
-        if (EqualizerWindow.Current is { } equalizer)
-        {
-            candidates.Add(equalizer);
-        }
-
+        // The shown ones first: a closed queue keeps the place it had, which another window may have taken since.
+        var candidates = new Window?[] { EqualizerWindow.Current, _queue, _libraryWindow, _visuals, ArtworkWindow.Current, AnalyzerWindow.Current, VideoWindow.Current }
+            .OfType<Window>().OrderBy(window => window.IsVisible ? 0 : 1).ToList();
         var column = new List<Window>();
+        // The artwork, the analyzer and the video only when they're no wider than the player (docked under it): one that
+        // runs on under the windows beside the player isn't the column's to move, or it would be moved over them.
+        bool InColumn(Window window) => window is ArtworkWindow or AnalyzerWindow or VideoWindow
+            ? window.Left() > Left - 2 && window.Left() + Placement.SizeOf(window).Width < Left + ActualWidth + 2
+            : window.Left() < Left + ActualWidth - 2 && window.Left() + Placement.SizeOf(window).Width > Left + 2;
+        // Nor is any window that one beside the column rests on (the visuals right across under the library and the
+        // column, say): the column ends over it, and it follows the column's bottom with the rest (FollowColumnBottom).
+        // Beside the column: not the player, the equalizer, or anything else within the player's width.
+        bool HoldsUpAnother(Window window) => TiledWindows().Select(entry => entry.Window).Any(other => other != this && other != window
+            && !column.Contains(other) && !FillsScreen(other) && Math.Abs(other.Top() + Placement.SizeOf(other).Height - window.Top()) < 2
+            && (other.Left() < Left - 2 || other.Left() + Placement.SizeOf(other).Width > Left + ActualWidth + 2)
+            && Math.Min(other.Left() + Placement.SizeOf(other).Width, window.Left() + Placement.SizeOf(window).Width) - Math.Max(other.Left(), window.Left()) > 2);
         while (candidates.FirstOrDefault(window => !column.Contains(window) && window.WindowState == WindowState.Normal
-                   && !WindowLocks.IsLocked(window) && Math.Abs(window.Top() - edge) < 2
-                   && window.Left() < Left + ActualWidth - 2 && window.Left() + Placement.SizeOf(window).Width > Left + 2) is { } next)
+                   && !WindowLocks.IsLocked(window) && Math.Abs(window.Top() - edge) < 2 && InColumn(window) && !HoldsUpAnother(window)) is { } next)
         {
             column.Add(next);
             edge = next.Top() + Placement.SizeOf(next).Height;
@@ -870,7 +908,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        DockToGroup(window, Array.Empty<Window>());
+        // Onto the player's block, in line with its neighbours; the old way only where that can't place it.
+        if (!DockIntoBlock(window))
+        {
+            DockToGroup(window, Array.Empty<Window>());
+        }
     }
 
     // Finds the window a free spot against the player's group. The windows in `moving` are about to be
@@ -1021,6 +1063,7 @@ public partial class MainWindow : Window
         LeaveLucentFullScreen(putBack: false);
         RestoreAllWindows();
         ArrangeFirstTime();
+        ForgetPlacedByHand();
         SavePlacements();
         // Once the arranged windows have their new sizes, so the spots beside them are worked out from where they are now.
         Dispatcher.UIThread.Post(RedockSmallWindows, DispatcherPriority.Background);
@@ -1036,7 +1079,11 @@ public partial class MainWindow : Window
             .ToList();
         for (var i = 0; i < moving.Count; i++)
         {
-            DockToGroup(moving[i], moving.Skip(i + 1).ToList());
+            var stillToCome = moving.Skip(i + 1).ToList();
+            if (!DockIntoBlock(moving[i], stillToCome))
+            {
+                DockToGroup(moving[i], stillToCome);
+            }
         }
     }
 
@@ -1193,13 +1240,25 @@ public partial class MainWindow : Window
         var bounds = Placement.BoundsOf(window);
         if (bounds.Width > 0 && bounds.Height > 0)
         {
+            // A window that's just been docked may not be the size it's been given yet: the place it was put counts.
+            if (JustPut(window) is { } put)
+            {
+                bounds = new Rect(put.Left, put.Top, put.Width, put.Height);
+            }
+
+            // A closed window keeps what it had: the block can change shape round the place it left, which says nothing about it.
+            var before = _settings.Windows.TryGetValue(name, out var kept) && !window.IsVisible ? kept : null;
+            var isDocked = before?.Docked ?? (window != this && docked.Any(rect => Touches(rect, bounds)));
+            var wasByHand = kept is { ByHand: true };
             _settings.Windows[name] = new WindowBounds
             {
                 Left = bounds.Left,
                 Top = bounds.Top,
                 Width = bounds.Width,
                 Height = bounds.Height,
-                Docked = window != this && docked.Any(rect => Touches(rect, bounds)),
+                Docked = isDocked,
+                // Put there by hand for as long as it stays apart from the player's block.
+                ByHand = window != this && (window.IsVisible ? !isDocked && (wasByHand || _movedByHand.Contains(window)) : wasByHand),
             };
         }
     }
@@ -1250,23 +1309,32 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>The bottom of the column under the player: the queue's bottom when it's docked there, otherwise <see cref="ColumnTop"/>.</summary>
+    /// <summary>
+    /// The bottom of the column under the player: the windows right under it one after another, each in line with its
+    /// left edge (the equalizer, the queue, the artwork, whichever are docked there). The player's own bottom if none is.
+    /// </summary>
     private double ColumnBottom
     {
         get
         {
-            var top = ColumnTop;
-            return _queue.IsVisible && _queue.WindowState == WindowState.Normal
-                && Math.Abs(_queue.Left() - Left) < 2 && Math.Abs(_queue.Top() - top) < 2
-                ? top + Placement.SizeOf(_queue).Height
-                : top;
+            var edge = Top + ActualHeight;
+            var under = TiledWindows().Select(entry => entry.Window)
+                .Where(window => window != this && window.WindowState == WindowState.Normal && !(window == _visuals && _visuals.IsFullscreen))
+                .ToList();
+            while (under.FirstOrDefault(window => Math.Abs(window.Left() - Left) < 2 && Math.Abs(window.Top() - edge) < 2) is { } next)
+            {
+                under.Remove(next);
+                edge = next.Top() + Placement.SizeOf(next).Height;
+            }
+
+            return edge;
         }
     }
 
     /// <summary>
     /// Keeps the layout symmetrical: the visuals and library docked beside the player run from its
-    /// top to the bottom of the column under it (the equalizer and queue), so all the windows line up
-    /// along the bottom edge as well as the top.
+    /// top to the bottom of the column under it (the equalizer, the queue, and whatever else is stacked
+    /// there), so all the windows line up along the bottom edge as well as the top.
     /// </summary>
     private void AlignBesidePlayer()
     {
@@ -1285,6 +1353,7 @@ public partial class MainWindow : Window
         }
 
         var height = bottom - Top;
+        var aligned = new List<(ToolWindow Window, double Height)>();
         foreach (var window in new ToolWindow[] { _visuals, _libraryWindow })
         {
             if (!window.IsVisible || window.WindowState != WindowState.Normal || window == _visuals && _visuals.IsFullscreen
@@ -1295,14 +1364,33 @@ public partial class MainWindow : Window
 
             var width = Placement.SizeOf(window).Width;
             var beside = Math.Abs(window.Left() - (Left + ActualWidth)) < 2 || Math.Abs(window.Left() + width - Left) < 2;
-            // Not over a window under it, though (the artwork under the library, as single window can leave them).
+            // Not over a window under it, though (the artwork under the library, as single window can leave them), nor
+            // away from one docked under it.
             var stretched = new Rect(window.Left(), window.Top(), width, Math.Max(window.MinHeight, height));
-            if (beside && Math.Abs(window.Top() - Top) < 2 && !CoversAnother(window, stretched))
+            if (beside && Math.Abs(window.Top() - Top) < 2 && !CoversAnother(window, stretched) && !HasWindowUnder(window))
             {
-                window.Height = stretched.Height;
+                aligned.Add((window, stretched.Height));
+            }
+        }
+
+        // Shorter only when that leaves the whole block ending where the column does. If one of them can't get that
+        // short, or another window docked to the block ends lower still (a stack beside the column, say), they keep
+        // their heights, so the windows beside the column still end level with each other.
+        var held = aligned.Any(one => one.Height > height + 0.5)
+            || DocksOneByOne && BlockNow(Array.Empty<Window>()).Block.Any(entry => aligned.All(one => one.Window != entry.Window) && entry.Docked.At.Bottom > bottom + 2);
+        foreach (var (window, to) in aligned)
+        {
+            if (!held || to > Placement.SizeOf(window).Height - 0.5)
+            {
+                window.Height = to;
             }
         }
     }
+
+    /// <summary>Whether another of the windows that are shown is docked right under <paramref name="window"/>.</summary>
+    private bool HasWindowUnder(Window window) => TiledWindows().Select(entry => entry.Window).Any(other => other != window && other != this
+        && !FillsScreen(other) && Math.Abs(other.Top() - (window.Top() + Placement.SizeOf(window).Height)) < 2
+        && Math.Min(other.Left() + Placement.SizeOf(other).Width, window.Left() + Placement.SizeOf(window).Width) - Math.Max(other.Left(), window.Left()) > 2);
 
     /// <summary>Whether <paramref name="window"/> at <paramref name="place"/> would be over another of the windows that are shown.</summary>
     private bool CoversAnother(Window window, Rect place) => TiledWindows().Any(entry =>
@@ -1332,6 +1420,16 @@ public partial class MainWindow : Window
 
         // It goes back where it was left (opening with the player, where it was when Lucent last closed).
         if (OpenWhereLeft(equalizer))
+        {
+            _snapper.Add(equalizer);
+            RememberWhenClosed(equalizer);
+            AlignBesidePlayerSoon();
+            return;
+        }
+
+        // Right under the player, the windows there moving down to make room (DockedBlock); the old way only
+        // where that can't place it (Lucent full screen, which lays them all out again anyway).
+        if (DockIntoBlock(equalizer))
         {
             _snapper.Add(equalizer);
             RememberWhenClosed(equalizer);
@@ -1386,14 +1484,32 @@ public partial class MainWindow : Window
         }
     }
 
-    // When the equalizer under the player closes, the queue under it moves up to the player again.
+    // When the equalizer under the player closes, the windows stacked under it move up to the player again, and
+    // the last of them keeps its bottom edge where it was: the height it gave up as the equalizer opened, so opening
+    // it again puts every window back. A window that runs on under the windows beside the player (the visuals right
+    // across the block's bottom, say) isn't one of them (ColumnUnderPlayer): moved up it would be over those windows,
+    // so it stays, and the place under the player is free for the next window that opens.
     private void CloseEqualizerGap(Window equalizer)
     {
         AlignBesidePlayerSoon();
         var top = equalizer.Top();
         var bottom = top + equalizer.ActualHeight();
-        if (IsShuttingDown || Math.Abs(top - (Top + ActualHeight)) >= 2 || Math.Abs(equalizer.Left() - Left) >= 2
-            || !_queue.IsVisible || WindowLocks.IsLocked(_queue) || Math.Abs(_queue.Left() - Left) >= 2 || Math.Abs(_queue.Top() - bottom) >= 2)
+        if (IsShuttingDown || Math.Abs(top - (Top + ActualHeight)) >= 2 || Math.Abs(equalizer.Left() - Left) >= 2)
+        {
+            return;
+        }
+
+        if (DocksOneByOne)
+        {
+            if (ColumnUnderPlayer(bottom).Any(window => window.IsVisible))
+            {
+                ShiftColumnUnder(bottom, top - bottom);
+            }
+
+            return;
+        }
+
+        if (!_queue.IsVisible || WindowLocks.IsLocked(_queue) || Math.Abs(_queue.Left() - Left) >= 2 || Math.Abs(_queue.Top() - bottom) >= 2)
         {
             return;
         }
@@ -1422,30 +1538,33 @@ public partial class MainWindow : Window
             RestorePlacement(window);
         }
 
-        if (window != _visuals)
+        // It opens docked onto the player's block, in line with its neighbours (DockedBlock), unless it was put
+        // somewhere by hand or it's locked there. The old way only where that can't place it.
+        var whereLeft = OpenWhereLeft(window);
+        var docked = !whereLeft && DockIntoBlock(window);
+        if (!whereLeft && !docked)
         {
-            // The queue and library open docked to the player, unless they were left somewhere on their own.
-            if (!OpenWhereLeft(window))
+            if (window != _visuals)
             {
                 DockToPlayer(window);
             }
-        }
-        else if (!IsOnScreen(window))
-        {
-            // The visuals open where they were left, unless that's on a screen that's since been unplugged.
-            PlaceBesidePlayer(window);
+            else if (!IsOnScreen(window))
+            {
+                // Where they were left, unless that's on a screen that's since been unplugged.
+                PlaceBesidePlayer(window);
+            }
         }
 
         ShowTool(window);
 
         // A library docked to the player's left grows to match when the queue opens underneath.
-        if (window == _queue && _libraryWindow.IsVisible && IsDockedLeft(_libraryWindow))
+        if (!docked && window == _queue && _libraryWindow.IsVisible && IsDockedLeft(_libraryWindow))
         {
             DockToPlayer(_libraryWindow);
         }
     }
 
-    private void OnToolWindowVisibilityChanged()
+    private void OnToolWindowVisibilityChanged(ToolWindow window)
     {
         if (IsShuttingDown || _openingWindows)
         {
@@ -1458,6 +1577,18 @@ public partial class MainWindow : Window
         UpdateWindowToggles();
         SavePlacements();
         AlignBesidePlayerSoon();
+    }
+
+    /// <summary>
+    /// The visuals, the queue or the library has been closed (hidden by Lucent, not by the system as the player's
+    /// minimized): the windows docked round it take up the room it leaves, and their new places are remembered.
+    /// </summary>
+    internal void OnToolWindowClosed(ToolWindow window)
+    {
+        if (!IsShuttingDown && LeaveBlock(window))
+        {
+            SavePlacements();
+        }
     }
 
     private void UpdateWindowToggles()

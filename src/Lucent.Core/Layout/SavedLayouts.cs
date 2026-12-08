@@ -124,7 +124,7 @@ public static class SavedLayouts
     /// <summary>A copy to keep, so changing the windows later doesn't change the saved layout.</summary>
     public static WindowBounds Copy(WindowBounds bounds) => new()
     {
-        Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Docked = bounds.Docked,
+        Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Docked = bounds.Docked, ByHand = bounds.ByHand,
     };
 
     /// <summary>

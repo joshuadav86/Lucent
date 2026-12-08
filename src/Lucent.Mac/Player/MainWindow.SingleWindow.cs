@@ -740,6 +740,7 @@ public partial class MainWindow
     /// </summary>
     private async Task BelongAfterLeaving(List<(Window Window, PixelPoint At)> placed)
     {
+        var left = Environment.TickCount64;
         await Task.Delay(TimeSpan.FromMilliseconds(500));
         if (InSingleWindow || IsShuttingDown)
         {
@@ -753,7 +754,9 @@ public partial class MainWindow
                 continue;
             }
 
-            if (window.Position != at)
+            // One that's been docked somewhere else meanwhile (a window opened or closed beside it) stays where that put it.
+            var dockedSince = _justPut.TryGetValue(window, out var put) && put.At >= left;
+            if (!dockedSince && window.Position != at)
             {
                 window.Position = at;
             }

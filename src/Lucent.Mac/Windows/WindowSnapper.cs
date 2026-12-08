@@ -108,6 +108,12 @@ public sealed class WindowSnapper
     /// <summary>Raised when the user finishes moving or resizing one of the windows.</summary>
     public event EventHandler? MoveFinished;
 
+    /// <summary>
+    /// Raised just before <see cref="MoveFinished"/> with the window the user dragged or resized (the windows that
+    /// only came along with it aren't reported), so its place can be remembered as one chosen by hand.
+    /// </summary>
+    public event Action<Window>? MovedByHand;
+
     /// <summary>True while any window is being moved or resized by hand.</summary>
     public bool IsBusy => _moving is not null;
 
@@ -289,6 +295,7 @@ public sealed class WindowSnapper
         _staying.Clear();
         _leftBehind.Clear();
         _linked.Clear();
+        MovedByHand?.Invoke(window);
         MoveFinished?.Invoke(this, EventArgs.Empty);
     }
 
@@ -665,6 +672,7 @@ public sealed class WindowSnapper
         _resized = false;
         _linked.Clear();
         _startBoxes.Clear();
+        MovedByHand?.Invoke(window);
         MoveFinished?.Invoke(this, EventArgs.Empty);
     }
 

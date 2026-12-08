@@ -38,6 +38,21 @@ public class ToolWindow : Window
     }
 
     /// <summary>
+    /// Hides the window, as closing it does, and tells the player, so the windows docked round it take up the room it
+    /// leaves. (Windows hides it by itself too, as the player's minimized, without going through here: nothing's
+    /// re-arranged for that, and it's all back as it was when the player comes back.)
+    /// </summary>
+    public new void Hide()
+    {
+        var wasShown = IsVisible;
+        base.Hide();
+        if (wasShown)
+        {
+            Player?.OnToolWindowClosed(this);
+        }
+    }
+
+    /// <summary>
     /// Windows also shows this window by itself, without going through <see cref="Show"/>: when the
     /// player comes back from being minimized, every window it owns reappears. WPF throws if one of
     /// them is maximized but doesn't activate, so ShowActivated follows WindowState all the time.

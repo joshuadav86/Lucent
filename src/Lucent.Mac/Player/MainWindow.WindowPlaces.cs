@@ -7,11 +7,13 @@ using Lucent.Layout;
 
 namespace Lucent.Mac;
 
-// Where the windows around the player go back to. Every window is opened again where it was left: as
-// Lucent starts, they all go back exactly as they were. Later, a window that was docked to the player
-// docks to it again wherever the player is by then, and one that was left on its own goes back to its
-// spot. A locked window always goes back to its spot, and nothing else moves it (WindowLocks). With the
-// windows linked, every window moves with the player, docked or not.
+// Where the windows around the player go back to. As Lucent starts, they all go back exactly as they
+// were. Later, a window that opens docks onto the player's block wherever the player is by then
+// (MainWindow.Docking.cs), unless it was put somewhere by hand, apart from the block: dragged or resized
+// there, swapped there, placed there by a saved layout, or left on another screen than the player's. Then
+// it goes back to that spot, until D or Reset to default layout puts everything back together. A locked
+// window always goes back to its spot, and nothing else moves it (WindowLocks). With the windows linked,
+// every window moves with the player, docked or not.
 public partial class MainWindow
 {
     private void SetUpWindowPlaces()
@@ -34,15 +36,18 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Puts a window back where it was left, if it was left on its own rather than docked to the player,
+    /// Puts a window back where it was left, if it was put there by hand, apart from the player's block,
     /// or it's locked there, or Lucent is just starting (when everything goes back as it was). Returns
-    /// false when it should dock to the player instead: it was docked, or it's never been placed.
+    /// false when it should dock to the player instead: it was docked, Lucent left it where it was (not
+    /// the user), or it's never been placed. A place on another screen than the player's counts as put
+    /// there by hand: Lucent only docks windows on the player's own screen, and places remembered before
+    /// they said whose doing they were must still keep a window on its second screen.
     /// </summary>
-    /// <param name="evenDocked">Back where it was even if it was docked (leaving single window, which puts the player back too).</param>
+    /// <param name="evenDocked">Back where it was whatever put it there (leaving single window, which puts the player back too).</param>
     private bool OpenWhereLeft(Window window, bool evenDocked = false)
     {
         if (WindowLocks.NameOf(window) is not { } name || Saved(name) is not { } saved
-            || saved.Docked && !_openingWindows && !evenDocked && !WindowLocks.IsLocked(window))
+            || !((saved.ByHand || OnAnotherScreen(saved)) && !saved.Docked) && !_openingWindows && !evenDocked && !WindowLocks.IsLocked(window))
         {
             return false;
         }
@@ -130,6 +135,11 @@ public partial class MainWindow
         if (e.CloseReason == WindowCloseReason.WindowClosing && !IsShuttingDown)
         {
             SavePlacements();
+            // The windows docked round it take up the room it leaves, and their new places are remembered too.
+            if (LeaveBlock(window))
+            {
+                SavePlacements();
+            }
         }
     };
 
@@ -164,6 +174,9 @@ public partial class MainWindow
             _visuals.ToggleFullscreen();
         }
 
+        // They're all laid out together below, so the ones that open and close here aren't docked one at a time.
+        _placingLayout = true;
+        ForgetPlacedByHand();
         foreach (var window in _snapper.Windows.ToList())
         {
             WindowLocks.SetLocked(window, false);
@@ -203,6 +216,7 @@ public partial class MainWindow
         }
 
         ShowTool(_visuals);
+        _placingLayout = false;
 
         // Once the player's at its usual size and the equalizer's open, as on the first run.
         Dispatcher.UIThread.Post(() =>

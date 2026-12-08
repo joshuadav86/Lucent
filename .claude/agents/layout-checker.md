@@ -8,14 +8,14 @@ You review one change to Lucent's window layout and report which other layout pa
 
 ## What counts as a layout change
 
-Anything in `src/Lucent.Core/Layout/`, either app's `Windows/` folder, `Player/MainWindow.WindowPlaces.cs`, `MainWindow.FullScreen.cs`, `MainWindow.Layouts.cs`, `MainWindow.PlayerSize.cs`, `MainWindow.SingleWindow*.cs`, `Themes/`, the classic skin views, or any code that sets a window's size, limits, position, or `SizeToContent`.
+Anything in `src/Lucent.Core/Layout/`, either app's `Windows/` folder, `Player/MainWindow.WindowPlaces.cs`, `MainWindow.Docking.cs`, `MainWindow.FullScreen.cs`, `MainWindow.Layouts.cs`, `MainWindow.PlayerSize.cs`, `MainWindow.SingleWindow*.cs`, `Themes/`, the classic skin views, the code that opens or closes a window (`ToggleWindow`, `DockNewWindow`, `DockEqualizer`, and what they call), or any code that sets a window's size, limits, position, or `SizeToContent`.
 
 ## How to review
 
 1. Read `docs/specs/windows-and-layout.md` and `docs/specs/skins-and-themes.md`. They say what each path must do.
 2. Read the diff (`git diff origin/main...HEAD`, or the range you were given), then follow every changed method to its callers in both apps.
 3. Walk each path below through the changed code, on Windows and on the Mac, and ask what the change does to it:
-   - separate windows: docking, snapping, link, locks, dragging an edge, remembered places;
+   - separate windows, which get as much care as the single window (see the next section): each window opening and closing with the others in any combination, snapping, link, locks, dragging an edge, remembered places;
    - player size: enlarged, back to normal, and with windows docked to it;
    - single window: turning it on, turning it off, resizing, opening and closing a panel, dividers, the equalizer folding, the lines beside and under the player (wider column, bigger player), a window too small for every panel (one waits out of sight, and still gets a place when single window ends), a classic skin's column narrowing and getting its width back;
    - Lucent full screen: on, off, and on then off from single window;
@@ -26,9 +26,29 @@ Anything in `src/Lucent.Core/Layout/`, either app's `Windows/` folder, `Player/M
    - skins: every Lucent skin and a classic `.wsz` skin, with windows apart, in single window, and in full screen;
    - reset to default layout;
    - screens: 100% and 150% scaling, a small screen, a second screen.
-4. After every switch between modes, the shown windows must end flush: one clean rectangle, edges lined up with their neighbours, nothing overhanging, no gaps, and symmetrical where the layout is. "Nothing overlaps" is not enough.
-5. Check the automated checks keep up. A new or changed path needs a scenario in `tools/LayoutCheck` (the shared maths) or in each app's `Diagnostics/LayoutCheck*.cs` (the real windows), and no existing scenario may be removed or loosened to make the change pass.
+4. After every switch between modes, and every time a window opens or closes with the windows apart, the shown windows must end flush: one clean rectangle, edges lined up with their neighbours, nothing overhanging, no gaps, and symmetrical where the layout is. "Nothing overlaps" is not enough.
+5. Check the automated checks keep up. A new or changed path needs a scenario in `tools/LayoutCheck` (the shared maths; `DockedBlockCheck.cs` for separate windows) or in each app's `Diagnostics/LayoutCheck*.cs` (the real windows; `LayoutCheck.SeparateWindows.cs` for separate windows), and no existing scenario may be removed or loosened to make the change pass.
 6. If `dotnet` is available, run `dotnet run --project tools/LayoutCheck -c Release` and report its result. The apps' own layout checks only run in CI.
+
+## Separate windows
+
+With the windows apart, the default is that every window is attached to the player's block (the player and the windows docked to it), tidily, unless the user put it somewhere else. `DockedBlock` in `src/Lucent.Core/Layout/` decides where a window docks as it opens (`Open`) and who takes its room as it closes (`Close`); each app's `MainWindow.Docking.cs` applies it (`DockIntoBlock`, `LeaveBlock`), and `OpenWhereLeft` decides whether a window goes back where it was instead. Walk these through the change on both platforms:
+
+- every window that docks (equalizer, queue, library, visuals, artwork, analyzer, video) opening with any of the others already open, in any order: it lands against the block with its edges in line with its neighbours', never floating beside the block, over another window, hanging past it, or off the screen;
+- a gap in the block is filled before anything else moves; otherwise the window takes its usual place, and only the windows that have to make room change;
+- every window closing, whichever it is and whatever opened after it: its neighbours take the room back (one, or several along one whole edge), a whole side of the block just goes and the windows beyond it move over (the nearest first, never one over another, never outside where the block was), and nothing is left loose from the block; a space is left only where no window can take it (boxed in, or the windows stacked beside the column can't get that short), and then nothing moves at all;
+- the player minimized and brought back: no window moves or changes size for it (Windows hides owned windows itself as the player is minimized, which is not the user closing them; closing goes through `ToolWindow.Hide`);
+- the equalizer opening and closing under the player with one, two, or three windows stacked under it: closing goes through `CloseEqualizerGap` and `ShiftColumnUnder`, not `DockedBlock.Close` (the windows under it come up and the lowest takes back the height it gave up as the equalizer opened), so closing it and opening it again must put every window back where it was; with a window that runs right across under it and a window beside the player, closing it must not bring that window up over the one beside (the place under the player stays free);
+- near each edge of the screen: the block moves over, then the window opens smaller; with the player locked, nothing moves the player;
+- a window the user dragged, resized, or swapped apart from the block, or that a saved layout placed apart, opens there again (`WindowBounds.ByHand`), and so does one left on another screen than the player's (places remembered by older versions have no `ByHand`); a window Lucent itself left apart docks the next time it opens; a window dragged back against the block is docked from then on; D and Reset to default layout forget `ByHand` for every window, the closed ones included; a closed window's remembered `Docked` and `ByHand` don't change while it's closed;
+- a window that was closed maximized or full screen (the visuals) opens as it was, not resized into the block; a window that fills its screen now is no part of the block and nothing is kept clear of it (`FillsScreen`; on the Mac a window in its own full screen is still `WindowState.Normal`, so ask `FullScreen.Fills`);
+- locked windows and windows left on their own are never moved or covered;
+- as Lucent starts, every window goes back exactly where it was, docked or not, and nothing docks one at a time on either platform (`_openingWindows`; Avalonia's `IsLoaded` is still false inside `Opened`, WPF's is true inside `Loaded`, so never rely on it for start-up);
+- the paths where one-at-a-time docking steps aside and must leave things as they were: Lucent full screen (which tiles everything again), a single window (the window becomes a panel), a saved layout or Reset to default layout being put in place, and a screen with no room against the block (the window opens the old way);
+- a classic skin's player, equalizer, and playlist (the playlist never docks smaller than its frame can be drawn, 275 by 116 at the skin's size), and the player made bigger;
+- what runs afterwards (`AlignBesidePlayer`, `ShiftColumnUnder`, `FollowColumnBottom`) agrees with where `DockedBlock` put things, and doesn't undo it on the next window that opens, on a restore from minimized, or when the player changes height: the align step still runs after `DockedBlock` places a window (the equalizer opening beside taller visuals relies on it to bring them level), leaves a window alone when another is docked under it, and shortens nothing while another part of the block ends lower; the column under the player stops at a window that one beside the column rests on (only windows outside the player's width count, never the equalizer), and that window's top follows with the bottoms over it, all of them or none.
+
+Any of these that ends with a window floating, overlapping, or overhanging is a risk, even if every single-window path is fine.
 
 ## Report
 
