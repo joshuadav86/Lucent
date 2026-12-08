@@ -88,14 +88,18 @@ public partial class MainWindow
     }
 
     /// <summary>
-    /// Whether a remembered place is on another screen than the player's (its middle is off the player's screen). A
-    /// window left there goes back there: Lucent only docks windows on the player's own screen.
+    /// Whether a remembered place is on another screen than the player's: its middle is on a screen that isn't the
+    /// player's. A window left there goes back there: Lucent only docks windows on the player's own screen. A place
+    /// with its middle past the edge of the screens altogether is on no other screen, and the window docks like any
+    /// other (a closed library waits on the player's left after D, which on a small screen is past the screen's edge).
     /// </summary>
     private bool OnAnotherScreen(WindowBounds saved)
     {
-        var area = Placement.WorkArea(this);
-        var (x, y) = (saved.Left + saved.Width / 2, saved.Top + saved.Height / 2);
-        return x < area.Left || x > area.Right || y < area.Top || y > area.Bottom;
+        var middle = new Point(saved.Left + saved.Width / 2, saved.Top + saved.Height / 2);
+        var mine = (Screens.ScreenFromWindow(this) ?? Screens.Primary)?.Bounds;
+        var scale = Placement.Scale(this);
+        return Screens.All.Any(screen => screen.Bounds != mine
+            && new Rect(screen.Bounds.X / scale, screen.Bounds.Y / scale, screen.Bounds.Width / scale, screen.Bounds.Height / scale).Contains(middle));
     }
 
     /// <summary>

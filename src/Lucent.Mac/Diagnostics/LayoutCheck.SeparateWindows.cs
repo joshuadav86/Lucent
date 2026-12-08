@@ -15,7 +15,8 @@ namespace Lucent.Mac;
 /// every window is back where it was. The
 /// player's minimized and brought back: every window is where it was (on Windows the system hides the player's
 /// windows by itself meanwhile, which mustn't count as closing them). A window Lucent left on its own docks again
-/// the next time it opens; one the user put somewhere by hand opens there again. On a screen too small for every
+/// the next time it opens, and so does one it left partly off the edge of the screen; one the user put somewhere by
+/// hand opens there again. On a screen too small for every
 /// window to dock (DockedBlock finds no place), the ones that can't are let off, and so is ending flush from then on;
 /// a screen of 1900 by 950 or more has room for them all. The Windows app checks the same.
 /// </summary>
@@ -139,6 +140,30 @@ internal static partial class LayoutCheck
             var now = Placement.BoundsOf(library);
             lines.Add($"{(!Near(now, aside, 4, 4) ? "ok" : "MISMATCH")} {label}: the library, left on its own at {Describe(aside)} (not by hand), opens again at {Describe(now)}");
             lines.AddRange(SeparateWindowLines(main, $"{label}: the library docks again", library, opens: true, docked, roomy, flush &= docked));
+        }
+
+        // So does one Lucent left partly off the edge of the screen, its middle past the edge (a closed library waits
+        // on the player's left after D, which on a small screen is there): that's no other screen it was left on, so
+        // it doesn't open there again. Only with one screen, where past the edge is no screen for certain.
+        if (main.OpenWindow(TileKind.Library) is { } offEdge && main.Screens.All.Count == 1)
+        {
+            Doing($"{label}: the library left partly off the screen");
+            main.PutAside(offEdge, screen.X - 240, screen.Y + 60, 360, 300);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            var left = Placement.BoundsOf(offEdge);
+            main.RememberPlaces(byHand: null);
+            main.ToggleWindowOf(TileKind.Library);
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            main.ToggleWindowOf(TileKind.Library);
+            var docked = main.DockedLast;
+            await Task.Delay(TimeSpan.FromMilliseconds(1500));
+            var now = Placement.BoundsOf(offEdge);
+            var onScreen = now.X >= screen.X - 4 && now.Y >= screen.Y - 4 && now.Right <= screen.Right + 4 && now.Bottom <= screen.Bottom + 4;
+            // Docked, it's wholly on the screen. With no room to dock (a small screen), it opened the way it used to,
+            // which is only checked for not being where it was left.
+            var good = !Near(now, left, 4, 4) && (onScreen || !docked && !roomy);
+            lines.Add($"{(good ? "ok" : "MISMATCH")} {label}: the library, left partly off the screen at {Describe(left)} (not by hand), opens again at {Describe(now)}");
+            lines.AddRange(SeparateWindowLines(main, $"{label}: the library docks again from off the screen", offEdge, opens: true, docked, roomy, flush &= docked));
         }
 
         // One the user put somewhere by hand opens there again.
