@@ -146,6 +146,12 @@ public sealed class WindowSnapper
     /// </summary>
     public Func<double?>? PlayerShape { get; set; }
 
+    /// <summary>
+    /// Called with the player's width when a resize of it ends short of where macOS let the mouse take it (a window
+    /// beside it at its smallest, or a locked one, stopped it), so its scale follows.
+    /// </summary>
+    public Action<double>? PlayerFitted { get; set; }
+
     /// <summary>Every one of Lucent's windows that snaps (all of them but the swap and lock outlines).</summary>
     public IReadOnlyList<Window> Windows => _windows;
 
@@ -610,7 +616,9 @@ public sealed class WindowSnapper
         _startBoxes.Clear();
         foreach (var other in Live)
         {
-            _startBoxes[other] = _known.TryGetValue(other, out var box) ? box : BoxOf(other);
+            // Only the resized window has moved yet; the others are where they are (a size set from code reaches
+            // the remembered boxes a layout pass late).
+            _startBoxes[other] = BoxOf(other);
         }
 
         _startBoxes[window] = _startRect;
@@ -654,8 +662,9 @@ public sealed class WindowSnapper
         try
         {
             var rect = BoxOf(window);
-            // The player keeps the shape macOS held it to, so its edges aren't snapped.
-            if (window != _main)
+            // The player keeps the shape macOS held it to, so its edges aren't snapped. With no shape to keep (the single
+            // window, a classic skin), they snap as any window's do, as on Windows.
+            if (window != _main || PlayerShape?.Invoke() is null)
             {
                 SnapSize(window, ref rect, _resizeSides);
             }
@@ -666,6 +675,13 @@ public sealed class WindowSnapper
             if (!Same(rect, current))
             {
                 Placement.Place(window, rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
+
+                // The player brought back short of where the mouse took it is that size from now on: its scale follows,
+                // or it would be put back to the width macOS let it reach once the drag is over.
+                if (window == _main && Math.Abs((rect.Right - rect.Left) - (current.Right - current.Left)) > 0.5)
+                {
+                    PlayerFitted?.Invoke(rect.Right - rect.Left);
+                }
             }
 
             // A locked window in the way says it's locked, if the edge was pushed on past it.
@@ -690,6 +706,19 @@ public sealed class WindowSnapper
         {
             _known[other] = BoxOf(other);
         }
+
+        // Sizes set from code reach the windows a layout pass later: remember them as they end up, so the next resize
+        // begins from where its window really was.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_moving is null && !_dragging)
+            {
+                foreach (var other in Live)
+                {
+                    _known[other] = BoxOf(other);
+                }
+            }
+        }, DispatcherPriority.Background);
 
         _moving = null;
         _resized = false;
@@ -1175,6 +1204,9 @@ public sealed class WindowSnapper
                 OnBoundsChanged(window, WindowResizeReason.User);
             }
 
+            // The linked windows' sizes reach them a layout pass after they're set, as they do between the mouse's
+            // last move and the end of a real resize.
+            await Task.Delay(150);
             FinishResize();
         }
         finally

@@ -1096,6 +1096,26 @@ internal static class EdgeDragCheck
             new(new TileRect(700, 480, 400, 150), 200, 100, EdgeRole.Locked),
         }, 0, null, EdgeSide.Bottom, 0, 80, null, ("Visuals", EdgeSide.Bottom, 480), ("Analyzer", EdgeSide.Top, 480));
 
+        // A window lying over the block leaves the windows it lies over walls to each other: the queue's top edge,
+        // dragged up under the radio lying over it and the equalizer, stops at the equalizer.
+        var under = new List<string> { "Player", "Equalizer", "Queue", "Radio" };
+        Dragged("the queue's top edge dragged 60 up under a window lying over it and the equalizer", under, new List<EdgeWindow>
+        {
+            new(new TileRect(0, 0, 520, 200), 520, 200, EdgeRole.Player),
+            new(new TileRect(0, 200, 520, 250), 520, 250, EdgeRole.FitsPlayer),
+            new(new TileRect(0, 450, 520, 300), 300, 160, EdgeRole.Resizable),
+            new(new TileRect(100, 380, 300, 200), 200, 100, EdgeRole.Resizable),
+        }, 2, null, EdgeSide.Top, 0, -60, null, ("Queue", EdgeSide.Top, 450), ("Equalizer", EdgeSide.Bottom, 450));
+
+        // The player's top edge dragged up towards a window right above it: it can't grow over it, so it stays.
+        var above = new List<string> { "Library", "Player", "Equalizer" };
+        Dragged("the player's top edge dragged 40 up towards a window above it", above, new List<EdgeWindow>
+        {
+            new(new TileRect(0, 0, 520, 300), 300, 160, EdgeRole.Resizable),
+            new(new TileRect(0, 300, 520, 200), 520, 200, EdgeRole.Player),
+            new(new TileRect(0, 500, 520, 250), 520, 250, EdgeRole.FitsPlayer),
+        }, 1, null, EdgeSide.Top, 0, -40, 200.0 / 520, ("Player", EdgeSide.Top, 300), ("Player", EdgeSide.Right, 520), ("Library", EdgeSide.Bottom, 300));
+
         // The player carrying a window that's on the next screen: each snaps to the edges of its own screen only.
         {
             var here = new TileRect(0, 0, 1920, 1040);

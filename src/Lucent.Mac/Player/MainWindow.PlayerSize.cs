@@ -233,6 +233,22 @@ public partial class MainWindow
         ScalePlayer(scale);
     }
 
+    /// <summary>
+    /// The snapper brought the player's edge back short of where macOS let the mouse take it: that width is its size
+    /// now (Windows fits the edge as it's dragged, so its scale is taken from it there).
+    /// </summary>
+    private void OnPlayerFitted(double width)
+    {
+        if (IsClassic || InSingleWindow || width <= 0)
+        {
+            return;
+        }
+
+        var scale = Math.Clamp(width / PlayerWidth, 1, LargestPlayerScale);
+        _settings.PlayerScale = scale;
+        ScalePlayer(scale);
+    }
+
     private void ScalePlayer(double scale) =>
         PlayerScaler.LayoutTransform = Math.Abs(scale - 1) < 0.001 ? null : new ScaleTransform(scale, scale);
 

@@ -14,7 +14,8 @@ namespace Lucent.Mac;
 /// the line between two windows, one over the other, is dragged and dragged back (both move, they stay flush, and
 /// nothing else does); the same line is dragged with ⌘ held (only that window moves); the player's side edge,
 /// with windows beside its column, is dragged out and back (the equalizer and the queue keep its width, every window
-/// beside the column gives way, and nothing ends up over anything); the queue's corner is dragged towards the
+/// beside the column gives way, and nothing ends up over anything), then towards a window beside it that's locked
+/// (the player stays its size, during the drag and after it); the queue's corner is dragged towards the
 /// equalizer over it and the windows beside it (nothing ends up over anything, and the equalizer stays as it is);
 /// the queue is pulled a little way off and dropped (it's back where it was), and then left a few points off and a
 /// few narrower and nudged (it ends right under the equalizer, at its width). After each, no window is over another.
@@ -245,6 +246,29 @@ internal static partial class LayoutCheck
             if (roomy)
             {
                 lines.AddRange(CheckFlush(main, name));
+            }
+
+            // Towards a locked window beside the column: the player can't grow over it, so the drag leaves it as it
+            // was, and it stays that size once the drag is over (on a Mac, where the mouse takes the edge on and it's
+            // brought back at the end, it was put back to where the mouse let go).
+            var wall = beside[0];
+            WindowLocks.SetLocked(wall, true);
+            try
+            {
+                name = $"{label}: the player's {side} edge dragged towards the {NameFor(wall)}, locked";
+                Doing(name);
+                before = PlacesNow();
+                await snapper.DragEdgeForCheckAsync(main, onRight ? EdgeSide.Right : EdgeSide.Left, null, onRight ? 64 : -64, 0);
+                await Task.Delay(TimeSpan.FromMilliseconds(2500));
+                after = PlacesNow();
+                lines.Add($"{name}: {DescribeAll(after)}");
+                lines.Add($"{(Math.Abs(after[main].Width - before[main].Width) <= 4 && Near(after[wall], before[wall], 2, 2) ? "ok" : "MISMATCH")} {name}: "
+                    + $"the player is {after[main].Width:0} wide (it began {before[main].Width:0}), and the {NameFor(wall)} at {Describe(after[wall])} (it was at {Describe(before[wall])})");
+                lines.AddRange(NothingOver(name, after));
+            }
+            finally
+            {
+                WindowLocks.SetLocked(wall, false);
             }
         }
 

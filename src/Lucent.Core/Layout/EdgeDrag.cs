@@ -131,16 +131,29 @@ public sealed class EdgeDrag
             }
         }
 
-        // A window lying over another as the drag begins isn't a wall: edges pass under it.
+        // A window lying over another as the drag begins isn't a wall: edges pass under it. Of two windows over each
+        // other, the one docked against a window it isn't over is in its place (the equalizer with the radio lying over
+        // it, say) and stays a wall; only the other is lying there. Two that are both loose, or both docked, count alike.
+        bool Lie(int i, int j) =>
+            Overlap(windows[i].At.Left, windows[i].At.Right, windows[j].At.Left, windows[j].At.Right) > flush
+            && Overlap(windows[i].At.Top, windows[i].At.Bottom, windows[j].At.Top, windows[j].At.Bottom) > flush;
+        bool Docked(int i) => Enumerable.Range(0, windows.Count).Any(j => j != i && !Lie(i, j) && Touching(windows[i].At, windows[j].At, flush));
         for (var i = 0; i < windows.Count; i++)
         {
             for (var j = i + 1; j < windows.Count; j++)
             {
-                if (Overlap(windows[i].At.Left, windows[i].At.Right, windows[j].At.Left, windows[j].At.Right) > flush
-                    && Overlap(windows[i].At.Top, windows[i].At.Bottom, windows[j].At.Top, windows[j].At.Bottom) > flush)
+                if (Lie(i, j))
                 {
-                    _floating.Add(i);
-                    _floating.Add(j);
+                    var (iDocked, jDocked) = (Docked(i), Docked(j));
+                    if (!iDocked || jDocked)
+                    {
+                        _floating.Add(i);
+                    }
+
+                    if (!jDocked || iDocked)
+                    {
+                        _floating.Add(j);
+                    }
                 }
             }
         }
@@ -398,14 +411,23 @@ public sealed class EdgeDrag
             : new TileRect(sized.Left, start.Top, sized.Width, height + _rigidUnder);
     }
 
-    /// <summary>The first locked window the player (and the equalizer under it) would be over with its side edge moved this far, and wasn't as the drag began.</summary>
+    /// <summary>
+    /// The first window in the player's way that it (and the equalizer under it) would be over with its side edge moved
+    /// this far, and wasn't as the drag began: a locked window wherever it is, and, as the player grows up by its top
+    /// edge, any window above it too, where the line has put it (a window beside it that gives way is out of its way).
+    /// Growing down, what's under it is moved down by the apps, so only a locked one stops it.
+    /// </summary>
     private int? LockedInTheWay(double delta)
     {
         var before = PlayerRoom(0);
         var now = PlayerRoom(delta);
+        var places = Places(new[] { delta });
         for (var index = 0; index < _windows.Count; index++)
         {
-            if (index != _dragged && _windows[index].Role == EdgeRole.Locked && Over(before, _windows[index].At, now, _windows[index].At, 0.000001))
+            var role = _windows[index].Role;
+            var inTheWay = role == EdgeRole.Locked
+                || _fromTop && role != EdgeRole.FitsPlayer && !_floating.Contains(index);
+            if (index != _dragged && inTheWay && Over(before, _windows[index].At, now, places[index], 0.000001))
             {
                 return index;
             }
