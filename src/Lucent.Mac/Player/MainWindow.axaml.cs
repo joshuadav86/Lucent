@@ -1571,9 +1571,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        _settings.ShowVisuals = _visuals.IsVisible;
-        _settings.ShowQueue = _queue.IsVisible;
-        _settings.ShowLibrary = _libraryWindow.IsVisible;
+        // Shown counts as open. Hidden counts as closed only when Lucent closed it (OnToolWindowClosed), as on
+        // Windows, where the system hides the player's windows as it's minimized: a quit from the Dock then mustn't
+        // save them as closed. (Here they're only taken off the screen natively, so they stay shown anyway.)
+        if (window.IsVisible)
+        {
+            RememberOpen(window, true);
+        }
+
         UpdateWindowToggles();
         SavePlacements();
         AlignBesidePlayerSoon();
@@ -1581,13 +1586,36 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// The visuals, the queue or the library has been closed (hidden by Lucent, not by the system as the player's
-    /// minimized): the windows docked round it take up the room it leaves, and their new places are remembered.
+    /// minimized): it stays closed next time, the windows docked round it take up the room it leaves, and their new
+    /// places are remembered.
     /// </summary>
     internal void OnToolWindowClosed(ToolWindow window)
     {
-        if (!IsShuttingDown && LeaveBlock(window))
+        if (IsShuttingDown)
         {
-            SavePlacements();
+            return;
+        }
+
+        RememberOpen(window, false);
+        UpdateWindowToggles();
+        LeaveBlock(window);
+        SavePlacements();
+    }
+
+    /// <summary>Whether the visuals, the queue or the library opens with Lucent next time.</summary>
+    private void RememberOpen(ToolWindow window, bool open)
+    {
+        if (window == _visuals)
+        {
+            _settings.ShowVisuals = open;
+        }
+        else if (window == _queue)
+        {
+            _settings.ShowQueue = open;
+        }
+        else if (window == _libraryWindow)
+        {
+            _settings.ShowLibrary = open;
         }
     }
 
