@@ -70,6 +70,7 @@ public partial class MainWindow
 
         // On a small screen a window with no room against the block opens over another, or the windows aren't laid out
         // as this needs: that part is let off there, and a mismatch only where there's room for them all.
+        static bool Began(string trace) => !trace.Contains("didn't begin") && !trace.StartsWith("not dragged");
         string Unmet(string what) => $"{(roomy ? "MISMATCH" : "ok")} {label}: {what}{(roomy ? string.Empty : ", which a screen this small is let off")}";
 
         // ---- The line between two windows, one over the other ----
@@ -231,12 +232,12 @@ public partial class MainWindow
         {
             var name = $"{label}: the queue's top {(onRight ? "right" : "left")} corner dragged up and out";
             var before = PlacesNow();
-            _snapper.DragEdgeForCheck(queue, onRight ? EdgeSide.Right : EdgeSide.Left, EdgeSide.Top, onRight ? Pixels(56) : -Pixels(56), -Pixels(56));
+            var trace = _snapper.DragEdgeForCheck(queue, onRight ? EdgeSide.Right : EdgeSide.Left, EdgeSide.Top, onRight ? Pixels(56) : -Pixels(56), -Pixels(56));
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
             var after = PlacesNow();
             lines.Add($"{name}: {DescribeAll(after)}");
-            lines.Add($"{(Near(after[equalizer], before[equalizer], 2, 2) && Near(after[this], before[this], 2, 2) && Touch(after[queue].Top, after[equalizer].Bottom) ? "ok" : "MISMATCH")} {name}: "
-                + $"the equalizer is at {Describe(after[equalizer])} (it was at {Describe(before[equalizer])}), and the queue's top at {after[queue].Top:0}");
+            lines.Add($"{(Near(after[equalizer], before[equalizer], 2, 2) && Near(after[this], before[this], 2, 2) && Touch(after[queue].Top, after[equalizer].Bottom) && Began(trace) ? "ok" : "MISMATCH")} {name}: "
+                + $"the equalizer is at {Describe(after[equalizer])} (it was at {Describe(before[equalizer])}), and the queue's top at {after[queue].Top:0}{(Began(trace) ? string.Empty : $" ({trace})")}");
             lines.AddRange(NothingOver(name, after));
         }
 
@@ -260,7 +261,9 @@ public partial class MainWindow
             var trace = _snapper.DragForCheck(queue, Pixels(9), Pixels(11));
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
             var now = OnScreen(queue);
-            lines.Add($"{(Near(now, home, 1.5, 1.5) ? "ok" : "MISMATCH")} {name}: it's at {Describe(now)} (it was at {Describe(home)}; {trace})");
+            // A drag that never began leaves it there too (the queue, given its window before it was first shown, once
+            // wasn't followed by the snapper at all), so that's asked as well.
+            lines.Add($"{(Near(now, home, 1.5, 1.5) && Began(trace) ? "ok" : "MISMATCH")} {name}: it's at {Describe(now)} (it was at {Describe(home)}; {trace})");
 
             // Left a few pixels off and a few narrower (as a drop used to leave it), the next nudge puts it right.
             name = $"{label}: the queue, 6 under the equalizer and 6 narrower, nudged";

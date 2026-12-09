@@ -205,13 +205,16 @@ public sealed class WindowSnapper
 
         _windows.Add(window);
         window.Closed += (_, _) => _windows.Remove(window);
-        if (PresentationSource.FromVisual(window) is HwndSource source)
+        // By its handle, not by the window: a window given its handle before it's first shown (the queue or the library
+        // when Lucent starts with it closed) isn't its source's root yet, so looking the source up from the window finds
+        // nothing, and the window would never snap, dock when dropped, or resize its neighbours.
+        if (Handle(window) is var handle && handle != IntPtr.Zero && HwndSource.FromHwnd(handle) is { } source)
         {
             source.AddHook(WndProc);
         }
         else
         {
-            window.SourceInitialized += (_, _) => (PresentationSource.FromVisual(window) as HwndSource)?.AddHook(WndProc);
+            window.SourceInitialized += (_, _) => HwndSource.FromHwnd(Handle(window))?.AddHook(WndProc);
         }
     }
 
