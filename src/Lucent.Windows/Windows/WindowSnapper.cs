@@ -1002,6 +1002,13 @@ public sealed class WindowSnapper
 
     private static bool Touching(Rect a, Rect b, int tolerance) => EdgeDrag.Touching(Tile(a), Tile(b), tolerance);
 
+    /// <summary>Why a drag for the layout check didn't start.</summary>
+    private string Unstarted(IntPtr hwnd, bool noEdge) =>
+        hwnd == IntPtr.Zero ? "not dragged: the window has no handle"
+        : noEdge ? "not dragged: no edge given"
+        : _moving != IntPtr.Zero ? "not dragged: another drag hadn't ended"
+        : "not dragged: the window is locked";
+
     /// <summary>The visible Lucent windows other than this one (and the ones it's carrying), plus the screen it's on.</summary>
     private IEnumerable<(IntPtr Handle, Rect Rect)> OtherWindows(IntPtr self)
     {
@@ -1319,7 +1326,7 @@ public sealed class WindowSnapper
     /// real drag arrives, and let go. The window gets the messages Windows sends it through a real drag, so
     /// everything a real drag does happens; only where the mouse is, and whether Ctrl is held, are made up.
     /// </summary>
-    internal void DragEdgeForCheck(Window window, EdgeSide? across, EdgeSide? down, int dx, int dy, bool alone = false)
+    internal string DragEdgeForCheck(Window window, EdgeSide? across, EdgeSide? down, int dx, int dy, bool alone = false)
     {
         var hwnd = Handle(window);
         var edge = (across, down) switch
@@ -1336,37 +1343,54 @@ public sealed class WindowSnapper
         };
         if (hwnd == IntPtr.Zero || edge == 0 || _moving != IntPtr.Zero || IsLocked(hwnd))
         {
-            return;
+            return Unstarted(hwnd, edge == 0);
         }
 
         GetCursorPos(out var from);
-        DragForCheck(hwnd, WM_SIZING, edge, from, dx, dy, alone);
+        return DragForCheck(hwnd, WM_SIZING, edge, from, dx, dy, alone);
     }
 
     /// <summary>
     /// For the layout check: a window dragged by its title bar this far in pixels, in a few steps, and dropped. The
     /// mouse is taken to be on the middle of its title bar.
     /// </summary>
-    internal void DragForCheck(Window window, int dx, int dy)
+    internal string DragForCheck(Window window, int dx, int dy)
     {
         var hwnd = Handle(window);
         if (hwnd == IntPtr.Zero || _moving != IntPtr.Zero || IsLocked(hwnd))
         {
-            return;
+            return Unstarted(hwnd, false);
         }
 
         GetWindowRect(hwnd, out var at);
-        DragForCheck(hwnd, WM_MOVING, 0, new Point { X = (at.Left + at.Right) / 2, Y = at.Top + 12 }, dx, dy, alone: false);
+        return DragForCheck(hwnd, WM_MOVING, 0, new Point { X = (at.Left + at.Right) / 2, Y = at.Top + 12 }, dx, dy, alone: false);
     }
 
-    private void DragForCheck(IntPtr hwnd, int message, int edge, Point from, int dx, int dy, bool alone)
+    private string DragForCheck(IntPtr hwnd, int message, int edge, Point from, int dx, int dy, bool alone)
     {
         var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<Rect>());
         _checkCursor = from;
         _checkAlone = alone;
+        // What happened, for the check to print when a drag doesn't end as it should: whether the drag began, where
+        // each step put the window, and where it ended once let go.
+        static string Of(Rect rect) => $"{rect.Left},{rect.Top} {rect.Right - rect.Left} x {rect.Bottom - rect.Top}";
+        GetWindowRect(hwnd, out var start);
+        var trace = new List<string> { $"from {Of(start)} px" };
+        void Failed(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e) =>
+            trace.Add($"{e.Exception.GetType().Name}: {e.Exception.Message} {e.Exception.StackTrace?.Split('\n').FirstOrDefault()?.Trim()}");
+        if (Application.Current is { } app)
+        {
+            app.DispatcherUnhandledException += Failed;
+        }
+
         try
         {
             SendMessage(hwnd, WM_ENTERSIZEMOVE, IntPtr.Zero, IntPtr.Zero);
+            if (_moving != hwnd)
+            {
+                trace.Add("the drag didn't begin");
+            }
+
             const int steps = 4;
             for (var step = 1; step <= steps; step++)
             {
@@ -1376,12 +1400,22 @@ public sealed class WindowSnapper
                 SendMessage(hwnd, message, new IntPtr(edge), buffer);
                 var rect = Marshal.PtrToStructure<Rect>(buffer);
                 SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, SWP_NOZORDER | SWP_NOACTIVATE);
+                GetWindowRect(hwnd, out var after);
+                trace.Add($"step {step} asked {Of(rect)}{(after.Equals(rect) ? string.Empty : $", went to {Of(after)}")}");
             }
 
             SendMessage(hwnd, WM_EXITSIZEMOVE, IntPtr.Zero, IntPtr.Zero);
+            GetWindowRect(hwnd, out var end);
+            trace.Add($"let go at {Of(end)}{(_moving == IntPtr.Zero ? string.Empty : ", still taken as dragged")}");
+            return string.Join("; ", trace);
         }
         finally
         {
+            if (Application.Current is { } current)
+            {
+                current.DispatcherUnhandledException -= Failed;
+            }
+
             _checkCursor = null;
             _checkAlone = null;
             Marshal.FreeHGlobal(buffer);

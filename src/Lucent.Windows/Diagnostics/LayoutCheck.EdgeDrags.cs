@@ -257,21 +257,21 @@ public partial class MainWindow
         {
             var name = $"{label}: the queue dragged 9 across and 11 down by its title bar, and dropped";
             var home = places[queue];
-            _snapper.DragForCheck(queue, Pixels(9), Pixels(11));
+            var trace = _snapper.DragForCheck(queue, Pixels(9), Pixels(11));
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
             var now = OnScreen(queue);
-            lines.Add($"{(Near(now, home, 1.5, 1.5) ? "ok" : "MISMATCH")} {name}: it's at {Describe(now)} (it was at {Describe(home)})");
+            lines.Add($"{(Near(now, home, 1.5, 1.5) ? "ok" : "MISMATCH")} {name}: it's at {Describe(now)} (it was at {Describe(home)}; {trace})");
 
             // Left a few pixels off and a few narrower (as a drop used to leave it), the next nudge puts it right.
             name = $"{label}: the queue, 6 under the equalizer and 6 narrower, nudged";
             PutAside(queue, home.Left + 3, home.Top + 6, home.Width - 6, home.Height - 6);
             await Task.Delay(TimeSpan.FromSeconds(1));
-            _snapper.DragForCheck(queue, Pixels(2), Pixels(2));
+            trace = _snapper.DragForCheck(queue, Pixels(2), Pixels(2));
             await Task.Delay(TimeSpan.FromMilliseconds(1500));
             now = OnScreen(queue);
             var over = OnScreen(equalizer);
             lines.Add($"{(Math.Abs(now.Top - over.Bottom) <= 1.5 && Math.Abs(now.Left - over.Left) <= 1.5 && Math.Abs(now.Right - over.Right) <= 1.5 ? "ok" : "MISMATCH")} {name}: "
-                + $"it's at {Describe(now)}, the equalizer at {Describe(over)}");
+                + $"it's at {Describe(now)}, the equalizer at {Describe(over)} ({trace})");
             lines.AddRange(NothingOver(name, PlacesNow()));
         }
 
