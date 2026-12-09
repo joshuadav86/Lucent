@@ -52,10 +52,10 @@ foreach ($percent in 100, 150) {
   $env:LUCENT_DATA_FOLDER = $data
   $env:LUCENT_LAYOUT_CHECK = $result
   $lucent = Start-Process -FilePath (Resolve-Path $Exe) -PassThru
-  # A run takes three to four minutes (the check waits for each layout to settle), so six is a hang.
-  if (-not $lucent.WaitForExit(360000)) {
+  # A run takes four to five minutes (the check waits for each layout to settle), so eight is a hang.
+  if (-not $lucent.WaitForExit(480000)) {
     Stop-Process -Id $lucent.Id -Force -ErrorAction SilentlyContinue
-    Write-Host "::error::Lucent was still running after 360 seconds (${percent}% scaling)."
+    Write-Host "::error::Lucent was still running after 480 seconds (${percent}% scaling)."
   }
 
   Write-Host "---- ${percent}% scaling ----"

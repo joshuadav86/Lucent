@@ -9,10 +9,13 @@ namespace Lucent.Windows;
 /// <summary>
 /// Makes Lucent's windows behave like Winamp's: their edges snap to each other and to the
 /// edges of the screen, and dragging the player window carries every window docked to it.
-/// Drop a window beside others with one corner lined up and the other corner nearly lined up,
-/// and it stretches to line that one up too. Resizing a window resizes the windows docked to it
-/// along that edge: the edge between two windows moves both, and an outside edge shared by several
-/// windows moves them all. Hold Ctrl while resizing to resize just the one window.
+/// An edge that can sit against a window it's beside snaps there before it snaps level with some other window's
+/// edge. Drop a window beside others with one corner lined up and the other corner nearly lined up,
+/// and it stretches to line that one up too, and an edge left a sliver from its neighbour's goes onto it
+/// (<see cref="WindowSnap"/>). Resizing a window resizes the windows docked to it
+/// along that edge: the edge between two windows moves both, an outside edge shared by several
+/// windows moves them all, and no edge ends up over a window it started clear of (<see cref="EdgeDrag"/>).
+/// Hold Ctrl while resizing to resize just the one window. Both sets of rules are shared with the Mac app.
 /// A window that's locked (<see cref="WindowLocks"/>) stays where it is: it can't be dragged or resized,
 /// and nothing carries or resizes it along with another. With <see cref="MoveEveryWindow"/> on, dragging
 /// the player carries every window, docked to it or not.
@@ -20,7 +23,9 @@ namespace Lucent.Windows;
 /// and sizes (<see cref="WindowSwap"/>); an outline over the other window shows when a drop will swap.
 /// The player and the windows it carries snap as one group, and no title bar can be dragged up off the top
 /// of the screen. A window dropped just short of another (a gap a little wider than snapping reaches)
-/// closes the gap and docks. Dragging the player away from a locked window that's docked to it (or linked)
+/// closes the gap and docks. Two windows count as docked when their edges are within 2 pixels at 100% scaling,
+/// and as many more as the screen is scaled up (4 at 175%), so a window a pixel or two off still resizes with its
+/// neighbours. Dragging the player away from a locked window that's docked to it (or linked)
 /// outlines the locked window, saying it's locked, and trying to drag a locked window says so too.
 /// Works on the raw window rectangles (physical pixels) while Windows moves them.
 /// </summary>
@@ -121,8 +126,18 @@ public sealed class WindowSnapper
     /// <summary>True once this resize has said a locked window is stopping it, so it's said only once.</summary>
     private bool _saidLocked;
 
-    /// <summary>The windows resizing along with the one being resized, found when the resize starts.</summary>
-    private readonly List<Linked> _linked = new();
+    /// <summary>
+    /// The resize in hand: which windows move with the dragged edges, and where each stops (the rules are
+    /// <see cref="EdgeDrag"/>'s). Worked out when the resize starts.
+    /// </summary>
+    private EdgeDrag? _edgeDrag;
+
+    /// <summary>The shown windows as the resize began, the resized one first, in the order <see cref="_edgeDrag"/> knows them.</summary>
+    private readonly List<(IntPtr Handle, Rect Margins)> _edgeWindows = new();
+
+    /// <summary>For the layout check, which has no mouse: where the mouse is taken to be, and whether Ctrl is taken to be held.</summary>
+    private Point? _checkCursor;
+    private bool? _checkAlone;
 
     /// <summary>The window the one being dragged swaps with if it's dropped now, if any.</summary>
     private IntPtr _swapWith;
@@ -190,13 +205,16 @@ public sealed class WindowSnapper
 
         _windows.Add(window);
         window.Closed += (_, _) => _windows.Remove(window);
-        if (PresentationSource.FromVisual(window) is HwndSource source)
+        // By its handle, not by the window: a window given its handle before it's first shown (the queue or the library
+        // when Lucent starts with it closed) isn't its source's root yet, so looking the source up from the window finds
+        // nothing, and the window would never snap, dock when dropped, or resize its neighbours.
+        if (Handle(window) is var handle && handle != IntPtr.Zero && HwndSource.FromHwnd(handle) is { } source)
         {
             source.AddHook(WndProc);
         }
         else
         {
-            window.SourceInitialized += (_, _) => (PresentationSource.FromVisual(window) as HwndSource)?.AddHook(WndProc);
+            window.SourceInitialized += (_, _) => HwndSource.FromHwnd(Handle(window))?.AddHook(WndProc);
         }
     }
 
@@ -229,133 +247,158 @@ public sealed class WindowSnapper
                 _held = false;
                 break;
             case WM_ENTERSIZEMOVE:
-                _moving = hwnd;
-                _resized = false;
-                _saidLocked = false;
-                _carried.Clear();
-                _carriedOffsets.Clear();
-                _leftBehind.Clear();
-                _linked.Clear();
-                _swapWith = IntPtr.Zero;
-                FindFrontToBack();
-                GetCursorPos(out _startCursor);
-                GetWindowRect(hwnd, out _startRect);
-                _startMargins = Margins(hwnd);
-                if (hwnd == Handle(_main))
-                {
-                    FindDocked(hwnd);
-                }
-
+                BeginDrag(hwnd);
                 break;
             case WM_MOVING when hwnd == _moving:
-            {
-                // Dragging a maximized window restores it first, at a new size under the mouse;
-                // start counting the mouse's movement again from there.
-                var proposed = Marshal.PtrToStructure<Rect>(lParam);
-                if (proposed.Right - proposed.Left != _startRect.Right - _startRect.Left
-                    || proposed.Bottom - proposed.Top != _startRect.Bottom - _startRect.Top)
-                {
-                    _startRect = proposed;
-                    GetCursorPos(out _startCursor);
-                    _startMargins = Margins(hwnd);
-                }
-
-                var rect = UnsnappedMove();
-                var (dx, dy) = SnapMove(hwnd, Visible(rect, _startMargins));
-                if (_leftBehind.Count > 0 && (rect.Left + dx != _startRect.Left || rect.Top + dy != _startRect.Top))
-                {
-                    OutlineLeftBehind();
-                }
-
-                rect.Left += dx;
-                rect.Right += dx;
-                rect.Top += dy;
-                rect.Bottom += dy;
-                Marshal.StructureToPtr(rect, lParam, false);
-                if (_carried.Count > 0)
-                {
-                    _carrierRect = rect;
-                    _carrierScale = Scale(hwnd);
-                    MoveTogether(hwnd, rect);
-                }
-                else
-                {
-                    FindSwap(hwnd);
-                }
-
+                Marshal.StructureToPtr(Moved(hwnd, Marshal.PtrToStructure<Rect>(lParam)), lParam, false);
                 break;
-            }
             case WM_SIZING when hwnd == _moving:
-            {
-                var edge = wParam.ToInt32();
-                if (!_resized)
-                {
-                    _resized = true;
-                    // The player found the windows docked to it to carry them, but it's being resized, not moved.
-                    _carried.Clear();
-                    if (GetKeyState(VK_CONTROL) >= 0)
-                    {
-                        FindLinked(hwnd, edge);
-                    }
-                }
-
-                var rect = Visible(UnsnappedSize(hwnd, edge), _startMargins);
-                SnapSize(hwnd, ref rect, edge);
-                if (hwnd == Handle(_main) && PlayerShape?.Invoke() is { } shape)
-                {
-                    KeepShape(hwnd, ref rect, edge, shape);
-                }
-
-                MoveLinked(ref rect);
-                Marshal.StructureToPtr(Outer(rect, _startMargins), lParam, false);
+                Marshal.StructureToPtr(Sized(hwnd, wParam.ToInt32()), lParam, false);
                 break;
-            }
             case WM_DPICHANGED when (_moving != IntPtr.Zero || _settling) && _carried.Count > 0:
                 OnDpiChanged(hwnd, wParam, lParam);
                 break;
             case WM_EXITSIZEMOVE:
-                _highlight?.Hide();
-                _lockOutlines.ForEach(outline => outline.Hide());
-                if (hwnd == _moving && !_resized && _swapWith != IntPtr.Zero)
-                {
-                    Swap(hwnd, _swapWith);
-                }
-                else if (hwnd == _moving && !_resized && _carried.Count == 0)
-                {
-                    CloseGap(hwnd);
-                    if (hwnd != Handle(_main))
-                    {
-                        MatchCorners(hwnd);
-                    }
-                }
-
-                _swapWith = IntPtr.Zero;
-
-                if (hwnd == _moving && _carried.Count > 0)
-                {
-                    // Put the group back together where the player was dropped, at the scale it ended up at.
-                    GetWindowRect(hwnd, out _carrierRect);
-                    _carrierScale = Scale(hwnd);
-                    MoveTogether(hwnd, _carrierRect);
-                    Settle(hwnd, _carried.ToList());
-                }
-
-                var movedByHand = hwnd == _moving ? _windows.FirstOrDefault(window => Handle(window) == hwnd) : null;
-                _moving = IntPtr.Zero;
-                _carried.Clear();
-                _carriedOffsets.Clear();
-                _leftBehind.Clear();
-                _linked.Clear();
-                if (movedByHand is not null)
-                {
-                    MovedByHand?.Invoke(movedByHand);
-                }
-
-                MoveFinished?.Invoke(this, EventArgs.Empty);
+                EndDrag(hwnd);
                 break;
         }
 
         return IntPtr.Zero;
+    }
+
+    /// <summary>A window's title bar or edge has been taken hold of.</summary>
+    private void BeginDrag(IntPtr hwnd)
+    {
+        _moving = hwnd;
+        _resized = false;
+        _saidLocked = false;
+        _carried.Clear();
+        _carriedOffsets.Clear();
+        _leftBehind.Clear();
+        _edgeDrag = null;
+        _edgeWindows.Clear();
+        _swapWith = IntPtr.Zero;
+        FindFrontToBack();
+        _startCursor = Cursor();
+        GetWindowRect(hwnd, out _startRect);
+        _startMargins = Margins(hwnd);
+        if (hwnd == Handle(_main))
+        {
+            FindDocked(hwnd);
+        }
+    }
+
+    /// <summary>The window's being dragged by its title bar, and Windows would put it at <paramref name="proposed"/>: where it goes instead.</summary>
+    private Rect Moved(IntPtr hwnd, Rect proposed)
+    {
+        // Dragging a maximized window restores it first, at a new size under the mouse;
+        // start counting the mouse's movement again from there.
+        if (proposed.Right - proposed.Left != _startRect.Right - _startRect.Left
+            || proposed.Bottom - proposed.Top != _startRect.Bottom - _startRect.Top)
+        {
+            _startRect = proposed;
+            _startCursor = Cursor();
+            _startMargins = Margins(hwnd);
+        }
+
+        var rect = UnsnappedMove();
+        var (dx, dy) = SnapMove(hwnd, Visible(rect, _startMargins));
+        if (_leftBehind.Count > 0 && (rect.Left + dx != _startRect.Left || rect.Top + dy != _startRect.Top))
+        {
+            OutlineLeftBehind();
+        }
+
+        rect.Left += dx;
+        rect.Right += dx;
+        rect.Top += dy;
+        rect.Bottom += dy;
+        if (_carried.Count > 0)
+        {
+            _carrierRect = rect;
+            _carrierScale = Scale(hwnd);
+            MoveTogether(hwnd, rect);
+        }
+        else
+        {
+            FindSwap(hwnd);
+        }
+
+        return rect;
+    }
+
+    /// <summary>One of the window's edges (or a corner) is being dragged: where the window goes. The windows that resize with it are moved.</summary>
+    private Rect Sized(IntPtr hwnd, int edge)
+    {
+        if (!_resized)
+        {
+            _resized = true;
+            // The player found the windows docked to it to carry them, but it's being resized, not moved.
+            _carried.Clear();
+            BeginEdgeDrag(hwnd, edge);
+        }
+
+        var rect = Visible(UnsnappedSize(hwnd, edge), _startMargins);
+        SnapSize(hwnd, ref rect, edge);
+        if (hwnd == Handle(_main) && PlayerShape?.Invoke() is { } shape)
+        {
+            KeepShape(hwnd, ref rect, edge, shape);
+        }
+
+        FitEdges(hwnd, ref rect);
+        return Outer(rect, _startMargins);
+    }
+
+    /// <summary>The window's been let go of.</summary>
+    private void EndDrag(IntPtr hwnd)
+    {
+        _highlight?.Hide();
+        _lockOutlines.ForEach(outline => outline.Hide());
+        if (hwnd == _moving && !_resized && _swapWith != IntPtr.Zero)
+        {
+            Swap(hwnd, _swapWith);
+        }
+        else if (hwnd == _moving && !_resized && _carried.Count == 0 && GetWindowRect(hwnd, out var dropped) && !dropped.Equals(_startRect))
+        {
+            // Only a window that was moved: a click on a title bar leaves it just as it is.
+            SettleDropped(hwnd);
+        }
+
+        _swapWith = IntPtr.Zero;
+
+        if (hwnd == _moving && _carried.Count > 0)
+        {
+            // Put the group back together where the player was dropped, at the scale it ended up at.
+            GetWindowRect(hwnd, out _carrierRect);
+            _carrierScale = Scale(hwnd);
+            MoveTogether(hwnd, _carrierRect);
+            Settle(hwnd, _carried.ToList());
+        }
+
+        var movedByHand = hwnd == _moving ? _windows.FirstOrDefault(window => Handle(window) == hwnd) : null;
+        _moving = IntPtr.Zero;
+        _carried.Clear();
+        _carriedOffsets.Clear();
+        _leftBehind.Clear();
+        _edgeDrag = null;
+        _edgeWindows.Clear();
+        if (movedByHand is not null)
+        {
+            MovedByHand?.Invoke(movedByHand);
+        }
+
+        MoveFinished?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Where the mouse is (for the layout check, where it's taken to be).</summary>
+    private Point Cursor()
+    {
+        if (_checkCursor is { } made)
+        {
+            return made;
+        }
+
+        GetCursorPos(out var cursor);
+        return cursor;
     }
 
     /// <summary>
@@ -364,7 +407,7 @@ public sealed class WindowSnapper
     /// </summary>
     private void FindSwap(IntPtr hwnd)
     {
-        GetCursorPos(out var cursor);
+        var cursor = Cursor();
         var others = OtherWindows(hwnd)
             .OrderBy(other => _frontToBack.IndexOf(other.Handle) is var index and >= 0 ? index : int.MaxValue)
             .ToList();
@@ -538,164 +581,117 @@ public sealed class WindowSnapper
     }
 
     /// <summary>
-    /// Finds the windows that resize along with this one. For each edge being dragged: a docked
-    /// window on the other side of it gives way (its facing edge follows), and a docked window
-    /// whose own edge runs along the same line goes with it (that edge follows too). The player
-    /// isn't resized by other windows, so where it sits on the line nothing follows that edge, and a window
-    /// that's also docked to something that isn't moving stays put.
+    /// Works out what this resize moves besides the window itself (<see cref="EdgeDrag"/>): the windows on the dragged
+    /// edge's line go with it, the ones flush against it from the other side give way, and nothing ends up over a
+    /// window it started clear of. With Ctrl held, only this window is resized.
     /// </summary>
-    private void FindLinked(IntPtr hwnd, int edge)
+    private void BeginEdgeDrag(IntPtr hwnd, int edge)
     {
-        const int flush = 2;
+        _edgeDrag = null;
+        _edgeWindows.Clear();
         var self = Visible(_startRect, _startMargins);
-        var group = Group(hwnd, self);
-        var player = hwnd == Handle(_main);
-        var sides = new List<Side>();
-        if (edge is WMSZ_LEFT or WMSZ_TOPLEFT or WMSZ_BOTTOMLEFT)
+        var windows = new List<EdgeWindow> { Edged(hwnd, self) };
+        _edgeWindows.Add((hwnd, _startMargins));
+        foreach (var (handle, rect) in OtherWindows(hwnd))
         {
-            sides.Add(Side.Left);
-        }
-        else if (edge is WMSZ_RIGHT or WMSZ_TOPRIGHT or WMSZ_BOTTOMRIGHT)
-        {
-            sides.Add(Side.Right);
+            windows.Add(Edged(handle, rect));
+            _edgeWindows.Add((handle, Margins(handle)));
         }
 
-        // The player keeps its shape, so dragging its top or bottom moves a side edge too (its right one).
-        // The windows under it move with its bottom edge as its height changes, like when it changes skin.
-        if (hwnd == Handle(_main))
-        {
-            if (sides.Count == 0)
-            {
-                sides.Add(Side.Right);
-            }
-        }
-        else if (edge is WMSZ_TOP or WMSZ_TOPLEFT or WMSZ_TOPRIGHT)
-        {
-            sides.Add(Side.Top);
-        }
-        else if (edge is WMSZ_BOTTOM or WMSZ_BOTTOMLEFT or WMSZ_BOTTOMRIGHT)
-        {
-            sides.Add(Side.Bottom);
-        }
-
-        var follows = new Dictionary<IntPtr, Linked>();
-        Linked For(IntPtr handle, Rect rect) =>
-            follows.TryGetValue(handle, out var linked) ? linked : follows[handle] = new Linked(handle, rect, Margins(handle), MinSize(handle));
-
-        foreach (var side in sides)
-        {
-            var line = Get(self, side);
-            var opposite = Opposite(side);
-
-            // Windows whose edge runs along the same line go with it. Under the player that includes the
-            // equalizer, which is fitted to the player's new width once the drag ends.
-            var along = group.Where(other => Math.Abs(Get(other.Rect, side) - line) <= flush).ToList();
-            if (along.Any(other => !Resizable(other.Handle) && !(player && FollowsPlayer(other.Handle))))
-            {
-                along.Clear();
-            }
-
-            foreach (var other in along)
-            {
-                For(other.Handle, other.Rect).Follow(side, side);
-            }
-
-            // Windows on the other side of the line give way, unless something else docked to them stays put.
-            var facing = group.Where(other => Math.Abs(Get(other.Rect, opposite) - line) <= flush && Across(self, other.Rect, side)).ToList();
-            if (facing.Any(other => !Resizable(other.Handle)))
-            {
-                facing.Clear();
-            }
-
-            foreach (var other in facing)
-            {
-
-                var pinned = group.Any(third => third.Handle != other.Handle
-                    && Math.Abs(Get(third.Rect, side) - line) <= flush
-                    && Across(third.Rect, other.Rect, side)
-                    && !along.Any(moving => moving.Handle == third.Handle));
-                if (!pinned)
-                {
-                    For(other.Handle, other.Rect).Follow(opposite, side);
-                }
-            }
-        }
-
-        _linked.AddRange(follows.Values);
+        EdgeSide? across = edge is WMSZ_LEFT or WMSZ_TOPLEFT or WMSZ_BOTTOMLEFT ? EdgeSide.Left
+            : edge is WMSZ_RIGHT or WMSZ_TOPRIGHT or WMSZ_BOTTOMRIGHT ? EdgeSide.Right
+            : null;
+        EdgeSide? down = edge is WMSZ_TOP or WMSZ_TOPLEFT or WMSZ_TOPRIGHT ? EdgeSide.Top
+            : edge is WMSZ_BOTTOM or WMSZ_BOTTOMLEFT or WMSZ_BOTTOMRIGHT ? EdgeSide.Bottom
+            : null;
+        var alone = _checkAlone ?? GetKeyState(VK_CONTROL) < 0;
+        // Lucent's own player keeps its shape as a window; in a single window, or with a classic skin, it has none to keep.
+        var shape = hwnd == Handle(_main) ? PlayerShape?.Invoke() : null;
+        _edgeDrag = new EdgeDrag(windows, 0, across, down, Flush(hwnd), alone, shape);
     }
 
-    /// <summary>Moves the linked windows with the edges of the one being resized, keeping each above its minimum size.</summary>
-    private void MoveLinked(ref Rect rect)
+    /// <summary>A window as an edge drag sees it: where it is, its smallest size, and whether another window's edge may resize it.</summary>
+    private EdgeWindow Edged(IntPtr handle, Rect rect)
     {
-        if (_linked.Count == 0)
+        var (minWidth, minHeight) = MinSize(handle);
+        var role = handle == Handle(_main) ? EdgeRole.Player
+            : IsLocked(handle) ? EdgeRole.Locked
+            : FollowsPlayer(handle) ? EdgeRole.FitsPlayer
+            : Resizable(handle) ? EdgeRole.Resizable
+            : EdgeRole.Fixed;
+        return new EdgeWindow(Tile(rect), minWidth, minHeight, role);
+    }
+
+    /// <summary>
+    /// Holds the resized window's dragged edges back where a window on their line is at its smallest, or where
+    /// something would end up over a window it started clear of, and moves the windows that resize with it.
+    /// </summary>
+    private void FitEdges(IntPtr hwnd, ref Rect rect)
+    {
+        if (_edgeDrag is not { } drag)
         {
             return;
         }
 
-        var start = Visible(_startRect, _startMargins);
-        foreach (var side in new[] { Side.Left, Side.Top, Side.Right, Side.Bottom })
-        {
-            var delta = Get(rect, side) - Get(start, side);
-            foreach (var linked in _linked)
-            {
-                foreach (var (own, driver) in linked.Edges)
-                {
-                    if (driver != side)
-                    {
-                        continue;
-                    }
+        // Held to another width, the player's height follows (it keeps its shape).
+        var moves = new List<EdgeMove>();
+        rect = FromTile(drag.Fit(Tile(rect), moves));
 
-                    // How far this edge can move before the window gets too small.
-                    var horizontal = own is Side.Left or Side.Right;
-                    var room = (horizontal ? linked.Start.Right - linked.Start.Left - linked.Min.Width : linked.Start.Bottom - linked.Start.Top - linked.Min.Height);
-                    delta = own is Side.Left or Side.Top ? Math.Min(delta, Math.Max(0, room)) : Math.Max(delta, -Math.Max(0, room));
-                }
-            }
-
-            Set(ref rect, side, Get(start, side) + delta);
-        }
-
-        foreach (var linked in _linked)
+        foreach (var window in moves.GroupBy(move => move.Window))
         {
             // The edges that don't follow stay where they are now: where the resize found them, unless
             // something else moved them since (the windows under the player follow its bottom edge).
-            var target = VisibleRect(linked.Handle);
-            foreach (var (own, driver) in linked.Edges)
+            var (handle, margins) = _edgeWindows[window.Key];
+            var now = VisibleRect(handle);
+            var target = now;
+            foreach (var move in window)
             {
-                Set(ref target, own, Get(linked.Start, own) + Get(rect, driver) - Get(start, driver));
+                Set(ref target, move.Edge, (int)Math.Round(move.To));
             }
 
-            var outer = Outer(target, linked.Margins);
-            SetWindowPos(linked.Handle, IntPtr.Zero, outer.Left, outer.Top, outer.Right - outer.Left, outer.Bottom - outer.Top,
-                SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-    }
-
-    /// <summary>The shown windows docked to this one, directly or through others.</summary>
-    private List<(IntPtr Handle, Rect Rect)> Group(IntPtr hwnd, Rect self)
-    {
-        var group = new List<(IntPtr Handle, Rect Rect)> { (hwnd, self) };
-        var others = OtherWindows(hwnd).ToList();
-        for (var i = 0; i < group.Count; i++)
-        {
-            foreach (var other in others.ToList())
+            if (!target.Equals(now))
             {
-                if (Touching(group[i].Rect, other.Rect))
+                var outer = Outer(target, margins);
+                SetWindowPos(handle, IntPtr.Zero, outer.Left, outer.Top, outer.Right - outer.Left, outer.Bottom - outer.Top,
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+
+        // A locked window in the way says it's locked, once the mouse pushes on past it.
+        var nudge = LockedNudge * Scale(hwnd);
+        if (!_saidLocked)
+        {
+            foreach (var (index, by) in drag.Stopped)
+            {
+                if (by > nudge && IsLocked(_edgeWindows[index].Handle))
                 {
-                    group.Add(other);
-                    others.Remove(other);
+                    _saidLocked = true;
+                    SayLocked(_edgeWindows[index].Handle);
+                    break;
                 }
             }
         }
-
-        group.RemoveAt(0);
-        return group;
     }
 
-    /// <summary>True when the two rectangles overlap along the line of this side (so they meet across it, rather than corner to corner).</summary>
-    private static bool Across(Rect a, Rect b, Side side) => side is Side.Left or Side.Right
-        ? a.Top < b.Bottom && b.Top < a.Bottom
-        : a.Left < b.Right && b.Left < a.Right;
+    /// <summary>True for a window that's resizing along with the one being resized (so its edges aren't snapped to meanwhile).</summary>
+    private bool ResizesAlong(IntPtr handle) =>
+        _edgeDrag is { } drag && drag.Linked.Any(index => _edgeWindows[index].Handle == handle);
+
+    /// <summary>
+    /// Edges this many pixels apart are the same edge: 2 at 100% scaling, and as many more as the screen is scaled up,
+    /// since window places are whole pixels and Lucent sizes them in units.
+    /// </summary>
+    private static int Flush(IntPtr hwnd) => Math.Max(2, (int)Math.Round(2 * Scale(hwnd)));
+
+    private static TileRect Tile(Rect rect) => new(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
+
+    private static Rect FromTile(TileRect rect) => new()
+    {
+        Left = (int)Math.Round(rect.Left),
+        Top = (int)Math.Round(rect.Top),
+        Right = (int)Math.Round(rect.Right),
+        Bottom = (int)Math.Round(rect.Bottom),
+    };
 
     /// <summary>
     /// True for a window another window's resize can resize along with it. Not the player: it keeps its
@@ -746,83 +742,33 @@ public sealed class WindowSnapper
         }
     }
 
+    /// <summary>The smallest a window goes, in pixels. A classic skin's playlist sets none on its window: it's the smallest its frame can be drawn.</summary>
     private static (int Width, int Height) MinSize(IntPtr handle)
     {
         var window = HwndSource.FromHwnd(handle)?.RootVisual as Window;
         var scale = Scale(handle);
-        return ((int)Math.Ceiling((window?.MinWidth ?? 0) * scale), (int)Math.Ceiling((window?.MinHeight ?? 0) * scale));
+        var (width, height) = window is QueueWindow { ClassicSmallest: { } classic }
+            ? (classic.Width, classic.Height)
+            : (window?.MinWidth ?? 0, window?.MinHeight ?? 0);
+        return ((int)Math.Ceiling(width * scale), (int)Math.Ceiling(height * scale));
     }
 
-    private static Side Opposite(Side side) => side switch
-    {
-        Side.Left => Side.Right,
-        Side.Right => Side.Left,
-        Side.Top => Side.Bottom,
-        _ => Side.Top,
-    };
-
-    private static int Get(Rect rect, Side side) => side switch
-    {
-        Side.Left => rect.Left,
-        Side.Top => rect.Top,
-        Side.Right => rect.Right,
-        _ => rect.Bottom,
-    };
-
-    private static void Set(ref Rect rect, Side side, int value)
+    private static void Set(ref Rect rect, EdgeSide side, int value)
     {
         switch (side)
         {
-            case Side.Left:
+            case EdgeSide.Left:
                 rect.Left = value;
                 break;
-            case Side.Top:
+            case EdgeSide.Top:
                 rect.Top = value;
                 break;
-            case Side.Right:
+            case EdgeSide.Right:
                 rect.Right = value;
                 break;
             default:
                 rect.Bottom = value;
                 break;
-        }
-    }
-
-    private enum Side
-    {
-        Left,
-        Top,
-        Right,
-        Bottom,
-    }
-
-    /// <summary>A window resizing along with the one being dragged: which of its edges follow which of the dragged edges.</summary>
-    private sealed class Linked
-    {
-        public Linked(IntPtr handle, Rect start, Rect margins, (int Width, int Height) min)
-        {
-            Handle = handle;
-            Start = start;
-            Margins = margins;
-            Min = min;
-        }
-
-        public IntPtr Handle { get; }
-
-        public Rect Start { get; }
-
-        public Rect Margins { get; }
-
-        public (int Width, int Height) Min { get; }
-
-        public List<(Side Own, Side Driver)> Edges { get; } = new();
-
-        public void Follow(Side own, Side driver)
-        {
-            if (!Edges.Any(edge => edge.Own == own))
-            {
-                Edges.Add((own, driver));
-            }
         }
     }
 
@@ -879,98 +825,10 @@ public sealed class WindowSnapper
         }
     }
 
-    /// <summary>
-    /// After a window is dropped beside others with one corner lined up, stretches it so the
-    /// other corner lines up too, if it's close: a window dropped beside the player and the queue
-    /// takes the height of the two together. Only for windows that can be resized.
-    /// </summary>
-    private void MatchCorners(IntPtr hwnd)
-    {
-        if (HwndSource.FromHwnd(hwnd)?.RootVisual is not Window { ResizeMode: ResizeMode.CanResize or ResizeMode.CanResizeWithGrip } window
-            || window.WindowState != WindowState.Normal)
-        {
-            return;
-        }
-
-        const int flush = 2;
-        var reach = (int)Math.Round(CornerDistance * Scale(hwnd));
-        var rect = VisibleRect(hwnd);
-        var others = OtherWindows(hwnd).Select(other => other.Rect).ToList();
-        var minWidth = (int)Math.Ceiling(window.MinWidth * Scale(hwnd));
-        var minHeight = (int)Math.Ceiling(window.MinHeight * Scale(hwnd));
-
-        // The windows touching each side, taken together as one column or row.
-        Rect? Together(Func<Rect, bool> touching)
-        {
-            var side = others.Where(touching).ToList();
-            return side.Count == 0
-                ? null
-                : new Rect { Left = side.Min(r => r.Left), Top = side.Min(r => r.Top), Right = side.Max(r => r.Right), Bottom = side.Max(r => r.Bottom) };
-        }
-
-        static bool Near(int gap, int reach) => gap != 0 && Math.Abs(gap) <= reach;
-
-        var target = rect;
-        foreach (var column in new[]
-                 {
-                     Together(r => Math.Abs(r.Right - rect.Left) <= flush && r.Top < rect.Bottom && rect.Top < r.Bottom),
-                     Together(r => Math.Abs(r.Left - rect.Right) <= flush && r.Top < rect.Bottom && rect.Top < r.Bottom),
-                 })
-        {
-            if (column is not { } c || target.Top != rect.Top || target.Bottom != rect.Bottom)
-            {
-                continue;
-            }
-
-            if (Math.Abs(c.Top - rect.Top) <= flush && Near(c.Bottom - rect.Bottom, reach) && c.Bottom - rect.Top >= minHeight)
-            {
-                target.Top = c.Top;
-                target.Bottom = c.Bottom;
-            }
-            else if (Math.Abs(c.Bottom - rect.Bottom) <= flush && Near(c.Top - rect.Top, reach) && rect.Bottom - c.Top >= minHeight)
-            {
-                target.Top = c.Top;
-                target.Bottom = c.Bottom;
-            }
-        }
-
-        foreach (var row in new[]
-                 {
-                     Together(r => Math.Abs(r.Bottom - rect.Top) <= flush && r.Left < rect.Right && rect.Left < r.Right),
-                     Together(r => Math.Abs(r.Top - rect.Bottom) <= flush && r.Left < rect.Right && rect.Left < r.Right),
-                 })
-        {
-            if (row is not { } w || target.Left != rect.Left || target.Right != rect.Right)
-            {
-                continue;
-            }
-
-            if (Math.Abs(w.Left - rect.Left) <= flush && Near(w.Right - rect.Right, reach) && w.Right - rect.Left >= minWidth)
-            {
-                target.Left = w.Left;
-                target.Right = w.Right;
-            }
-            else if (Math.Abs(w.Right - rect.Right) <= flush && Near(w.Left - rect.Left, reach) && rect.Right - w.Left >= minWidth)
-            {
-                target.Left = w.Left;
-                target.Right = w.Right;
-            }
-        }
-
-        if (target.Equals(rect))
-        {
-            return;
-        }
-
-        var outer = Outer(target, Margins(hwnd));
-        SetWindowPos(hwnd, IntPtr.Zero, outer.Left, outer.Top, outer.Right - outer.Left, outer.Bottom - outer.Top,
-            SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-
     /// <summary>Where the window being dragged would be with no snapping: where it started, plus how far the mouse has moved.</summary>
     private Rect UnsnappedMove()
     {
-        GetCursorPos(out var cursor);
+        var cursor = Cursor();
         var dx = cursor.X - _startCursor.X;
         var dy = cursor.Y - _startCursor.Y;
         return new Rect
@@ -985,7 +843,7 @@ public sealed class WindowSnapper
     /// <summary>The size the window would have with no snapping: the dragged edges follow the mouse, down to the window's minimum size.</summary>
     private Rect UnsnappedSize(IntPtr hwnd, int edge)
     {
-        GetCursorPos(out var cursor);
+        var cursor = Cursor();
         var dx = cursor.X - _startCursor.X;
         var dy = cursor.Y - _startCursor.Y;
         var scale = Scale(hwnd);
@@ -1024,6 +882,7 @@ public sealed class WindowSnapper
         GetWindowRect(main, out var mainRect);
         var group = new List<(IntPtr Handle, Rect Rect)> { (main, VisibleRect(main)) };
         var others = DockableWindows(main).Where(other => !IsLocked(other.Handle)).ToList();
+        var flush = Flush(main);
         if (MoveEveryWindow?.Invoke() == true)
         {
             // Linked: they all go with the player, wherever they are.
@@ -1035,7 +894,7 @@ public sealed class WindowSnapper
         {
             foreach (var other in others.ToList())
             {
-                if (Touching(group[i].Rect, other.Rect))
+                if (Touching(group[i].Rect, other.Rect, flush))
                 {
                     group.Add(other);
                     others.Remove(other);
@@ -1059,7 +918,7 @@ public sealed class WindowSnapper
         {
             var handle = Handle(window);
             if (handle != IntPtr.Zero && handle != main && window.IsVisible && window.WindowState == WindowState.Normal && IsLocked(handle)
-                && (linked || group.Any(member => Touching(member.Rect, VisibleRect(handle)))))
+                && (linked || group.Any(member => Touching(member.Rect, VisibleRect(handle), flush))))
             {
                 _leftBehind.Add(handle);
             }
@@ -1115,74 +974,43 @@ public sealed class WindowSnapper
     }
 
     /// <summary>
-    /// After a window's dropped on its own a little way from another (further than snapping reaches, but no
-    /// further than <see cref="DropDistance"/>), moves it up against that one, so it docks instead of sitting
-    /// a sliver away. Only where it'd then be over nothing.
+    /// After a window's dropped on its own (<see cref="WindowSnap.Settle"/>): a gap beside it a little wider than
+    /// snapping reaches closes, so it docks instead of sitting a sliver away; with one corner lined up and the other
+    /// nearly, it stretches to line that one up too; and an edge still a sliver from its neighbour's goes onto it.
+    /// Only a window that can be resized is resized (not the player or the equalizer, which only move).
     /// </summary>
-    private void CloseGap(IntPtr hwnd)
+    private void SettleDropped(IntPtr hwnd)
     {
-        if (HwndSource.FromHwnd(hwnd)?.RootVisual is not Window { WindowState: WindowState.Normal })
+        if (HwndSource.FromHwnd(hwnd)?.RootVisual is not Window { WindowState: WindowState.Normal } window)
         {
             return;
         }
 
-        const int flush = 2;
-        var reach = (int)Math.Round(DropDistance * Scale(hwnd));
+        var scale = Scale(hwnd);
         var rect = VisibleRect(hwnd);
-        var others = OtherWindows(hwnd).Select(other => other.Rect).ToList();
-        var bestX = 0;
-        var bestY = 0;
-        foreach (var other in others)
+        var others = OtherWindows(hwnd).Select(other => Tile(other.Rect)).ToList();
+        var (minWidth, minHeight) = MinSize(hwnd);
+        var resizable = hwnd != Handle(_main) && window.ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip;
+        var settled = FromTile(WindowSnap.Settle(Tile(rect), others, minWidth, minHeight, resizable, Flush(hwnd),
+            Math.Round(SnapDistance * scale), Math.Round(DropDistance * scale), Math.Round(CornerDistance * scale)));
+        if (settled.Equals(rect))
         {
-            var besideY = rect.Top < other.Bottom - flush && other.Top < rect.Bottom - flush;
-            var besideX = rect.Left < other.Right - flush && other.Left < rect.Right - flush;
-            if (besideY)
-            {
-                Gap(ref bestX, other.Left - rect.Right);
-                Gap(ref bestX, other.Right - rect.Left);
-            }
-
-            if (besideX)
-            {
-                Gap(ref bestY, other.Top - rect.Bottom);
-                Gap(ref bestY, other.Bottom - rect.Top);
-            }
-        }
-
-        // A gap to the right (or below) is positive, one to the left (or above) negative: the nearest, inside the reach.
-        void Gap(ref int best, int gap)
-        {
-            var away = gap > 0 ? gap : -gap;
-            var facing = gap > 0 ? gap > flush : gap < -flush;
-            if (facing && away <= reach && (best == 0 || away < Math.Abs(best)))
-            {
-                best = gap;
-            }
-        }
-
-        foreach (var (dx, dy) in new[] { (bestX, bestY), (bestX, 0), (0, bestY) })
-        {
-            var moved = Offset(rect, dx, dy);
-            if (dx == 0 && dy == 0 || others.Any(other => Overlapping(moved, other)))
-            {
-                continue;
-            }
-
-            var outer = Outer(moved, Margins(hwnd));
-            SetWindowPos(hwnd, IntPtr.Zero, outer.Left, outer.Top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             return;
         }
+
+        var outer = Outer(settled, Margins(hwnd));
+        SetWindowPos(hwnd, IntPtr.Zero, outer.Left, outer.Top, outer.Right - outer.Left, outer.Bottom - outer.Top,
+            SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
-    private static bool Touching(Rect a, Rect b)
-    {
-        const int tolerance = 2;
-        var overlapX = a.Left < b.Right && b.Left < a.Right;
-        var overlapY = a.Top < b.Bottom && b.Top < a.Bottom;
-        var sideBySide = overlapY && (Math.Abs(a.Right - b.Left) <= tolerance || Math.Abs(b.Right - a.Left) <= tolerance);
-        var stacked = overlapX && (Math.Abs(a.Bottom - b.Top) <= tolerance || Math.Abs(b.Bottom - a.Top) <= tolerance);
-        return sideBySide || stacked;
-    }
+    private static bool Touching(Rect a, Rect b, int tolerance) => EdgeDrag.Touching(Tile(a), Tile(b), tolerance);
+
+    /// <summary>Why a drag for the layout check didn't start.</summary>
+    private string Unstarted(IntPtr hwnd, bool noEdge) =>
+        hwnd == IntPtr.Zero ? "not dragged: the window has no handle"
+        : noEdge ? "not dragged: no edge given"
+        : _moving != IntPtr.Zero ? "not dragged: another drag hadn't ended"
+        : "not dragged: the window is locked";
 
     /// <summary>The visible Lucent windows other than this one (and the ones it's carrying), plus the screen it's on.</summary>
     private IEnumerable<(IntPtr Handle, Rect Rect)> OtherWindows(IntPtr self)
@@ -1191,7 +1019,7 @@ public sealed class WindowSnapper
         {
             var handle = Handle(window);
             if (handle == IntPtr.Zero || handle == self || !window.IsVisible || window.WindowState != WindowState.Normal
-                || _carried.Any(carried => carried.Handle == handle) || _linked.Any(linked => linked.Handle == handle))
+                || _carried.Any(carried => carried.Handle == handle) || ResizesAlong(handle))
             {
                 continue;
             }
@@ -1213,44 +1041,21 @@ public sealed class WindowSnapper
         }
     }
 
+    /// <summary>
+    /// How far to move the dragged window so its edges snap (<see cref="WindowSnap.Offset"/>): up against a window
+    /// it's beside or an edge of the screen first, else level with another window's edge. The player and the windows
+    /// it carries snap as one, by whichever of their edges is nearest.
+    /// </summary>
     private (int Dx, int Dy) SnapMove(IntPtr hwnd, Rect rect)
     {
         var reach = (int)Math.Round(SnapDistance * Scale(hwnd));
-        var bestX = reach + 1;
-        var bestY = reach + 1;
-        // The player and the windows it carries snap as one: whichever of their edges is nearest an edge.
-        foreach (var member in Members(rect))
-        {
-            Nearest(hwnd, member, reach, ref bestX, ref bestY);
-        }
-
-        var (dx, dy) = KeepApart(hwnd, rect, Math.Abs(bestX) <= reach ? bestX : 0, Math.Abs(bestY) <= reach ? bestY : 0);
+        // Each of them snaps to the other windows, and to the edges of the screen it's on itself.
+        var members = Members(rect).ToList();
+        var targets = OtherWindows(hwnd).Select(other => new SnapTarget(Tile(other.Rect), false)).ToList();
+        var screens = members.Select(member => WorkArea(member) is { } work ? Tile(work) : (TileRect?)null).ToList();
+        var (snapX, snapY) = WindowSnap.Offset(members.Select(Tile).ToList(), targets, reach, screens);
+        var (dx, dy) = KeepApart(hwnd, rect, (int)Math.Round(snapX), (int)Math.Round(snapY));
         return (dx, KeepOnScreen(rect, dy));
-    }
-
-    /// <summary>The nearest edges, across and down, this rectangle could snap to.</summary>
-    private void Nearest(IntPtr hwnd, Rect rect, int reach, ref int bestX, ref int bestY)
-    {
-        foreach (var target in Targets(hwnd, rect))
-        {
-            var overlapY = rect.Top < target.Bottom + reach && target.Top < rect.Bottom + reach;
-            var overlapX = rect.Left < target.Right + reach && target.Left < rect.Right + reach;
-            if (overlapY || target.IsScreen)
-            {
-                Consider(ref bestX, target.Left - rect.Right);
-                Consider(ref bestX, target.Right - rect.Left);
-                Consider(ref bestX, target.Left - rect.Left);
-                Consider(ref bestX, target.Right - rect.Right);
-            }
-
-            if (overlapX || target.IsScreen)
-            {
-                Consider(ref bestY, target.Top - rect.Bottom);
-                Consider(ref bestY, target.Bottom - rect.Top);
-                Consider(ref bestY, target.Top - rect.Top);
-                Consider(ref bestY, target.Bottom - rect.Bottom);
-            }
-        }
     }
 
     /// <summary>The window being dragged, and the windows it carries where they'd be beside it there.</summary>
@@ -1290,13 +1095,14 @@ public sealed class WindowSnapper
     private (int Dx, int Dy) KeepApart(IntPtr hwnd, Rect rect, int dx, int dy)
     {
         var resist = (int)Math.Round(OverlapDistance * Scale(hwnd));
+        var flush = Flush(hwnd);
         var others = OtherWindows(hwnd).Select(other => other.Rect).ToList();
 
         // Pushing out of one window can land in the one beside it, so look twice.
         for (var pass = 0; pass < 2; pass++)
         {
             var moved = Offset(rect, dx, dy);
-            if (others.Where(other => Overlapping(moved, other)).Cast<Rect?>().FirstOrDefault() is not { } into)
+            if (others.Where(other => Overlapping(moved, other, flush)).Cast<Rect?>().FirstOrDefault() is not { } into)
             {
                 break;
             }
@@ -1307,7 +1113,7 @@ public sealed class WindowSnapper
             {
                 var distance = Math.Abs(x) + Math.Abs(y);
                 var outside = Offset(moved, x, y);
-                if (distance < bestDistance && !others.Any(other => Overlapping(outside, other)))
+                if (distance < bestDistance && !others.Any(other => Overlapping(outside, other, flush)))
                 {
                     best = (x, y);
                     bestDistance = distance;
@@ -1327,11 +1133,8 @@ public sealed class WindowSnapper
     }
 
     /// <summary>True when the rectangles cover some of the same area, more than the slack allowed for edges that touch.</summary>
-    private static bool Overlapping(Rect a, Rect b)
-    {
-        const int flush = 2;
-        return a.Left < b.Right - flush && b.Left < a.Right - flush && a.Top < b.Bottom - flush && b.Top < a.Bottom - flush;
-    }
+    private static bool Overlapping(Rect a, Rect b, int flush) =>
+        a.Left < b.Right - flush && b.Left < a.Right - flush && a.Top < b.Bottom - flush && b.Top < a.Bottom - flush;
 
     private static Rect Offset(Rect rect, int dx, int dy) => new()
     {
@@ -1341,6 +1144,10 @@ public sealed class WindowSnapper
         Bottom = rect.Bottom + dy,
     };
 
+    /// <summary>
+    /// Snaps the dragged edges to the lines of the windows that aren't resizing along, and of the screen. Where they
+    /// stop (at a window in the way, or with a neighbour at its smallest) is <see cref="FitEdges"/>'s.
+    /// </summary>
     private void SnapSize(IntPtr hwnd, ref Rect rect, int edge)
     {
         var reach = (int)Math.Round(SnapDistance * Scale(hwnd));
@@ -1397,49 +1204,6 @@ public sealed class WindowSnapper
                 rect.Bottom += bestY;
             }
         }
-
-        // An edge pulled a little way into a window it started outside of stops at that window's edge. A locked
-        // window stops it however far it's pulled, and says it's locked once the mouse pushes on past. So does
-        // the player, which only its own edges resize: another window's edge never slides over it.
-        const int flush = 2;
-        var resist = (int)Math.Round(OverlapDistance * Scale(hwnd));
-        var nudge = (int)Math.Round(LockedNudge * Scale(hwnd));
-        var player = Handle(_main);
-        foreach (var (handle, other) in OtherWindows(hwnd))
-        {
-            var locked = IsLocked(handle);
-            var limit = locked || handle == player ? int.MaxValue : resist;
-            var besideY = rect.Top < other.Bottom - flush && other.Top < rect.Bottom - flush;
-            var besideX = rect.Left < other.Right - flush && other.Left < rect.Right - flush;
-            var pushed = 0;
-            if (right && besideY && start.Right <= other.Left + flush && rect.Right > other.Left && rect.Right - other.Left <= limit)
-            {
-                pushed = rect.Right - other.Left;
-                rect.Right = other.Left;
-            }
-            else if (left && besideY && start.Left >= other.Right - flush && rect.Left < other.Right && other.Right - rect.Left <= limit)
-            {
-                pushed = other.Right - rect.Left;
-                rect.Left = other.Right;
-            }
-
-            if (bottom && besideX && start.Bottom <= other.Top + flush && rect.Bottom > other.Top && rect.Bottom - other.Top <= limit)
-            {
-                pushed = Math.Max(pushed, rect.Bottom - other.Top);
-                rect.Bottom = other.Top;
-            }
-            else if (top && besideX && start.Top >= other.Bottom - flush && rect.Top < other.Bottom && other.Bottom - rect.Top <= limit)
-            {
-                pushed = Math.Max(pushed, other.Bottom - rect.Top);
-                rect.Top = other.Bottom;
-            }
-
-            if (locked && pushed > nudge && !_saidLocked)
-            {
-                _saidLocked = true;
-                SayLocked(handle);
-            }
-        }
     }
 
     /// <summary>
@@ -1474,20 +1238,25 @@ public sealed class WindowSnapper
         }
     }
 
-    private IEnumerable<SnapTarget> Targets(IntPtr hwnd, Rect rect)
+    private IEnumerable<SnapLines> Targets(IntPtr hwnd, Rect rect)
     {
         foreach (var (_, other) in OtherWindows(hwnd))
         {
-            yield return new SnapTarget(other.Left, other.Top, other.Right, other.Bottom, false);
+            yield return new SnapLines(other.Left, other.Top, other.Right, other.Bottom, false);
         }
 
+        if (WorkArea(rect) is { } work)
+        {
+            yield return new SnapLines(work.Left, work.Top, work.Right, work.Bottom, true);
+        }
+    }
+
+    /// <summary>The usable part (not the taskbar) of the screen most of this rectangle is on.</summary>
+    private static Rect? WorkArea(Rect rect)
+    {
         var monitor = MonitorFromRect(ref rect, MONITOR_DEFAULTTONEAREST);
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
-        {
-            var work = info.Work;
-            yield return new SnapTarget(work.Left, work.Top, work.Right, work.Bottom, true);
-        }
+        return monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) ? info.Work : null;
     }
 
     /// <summary>
@@ -1553,7 +1322,113 @@ public sealed class WindowSnapper
 
     private static IntPtr Handle(Window window) => new WindowInteropHelper(window).Handle;
 
-    private readonly record struct SnapTarget(int Left, int Top, int Right, int Bottom, bool IsScreen);
+    // ---- For the layout check (Diagnostics/LayoutCheck.EdgeDrags.cs), which has no mouse ----
+
+    /// <summary>
+    /// For the layout check: one of a window's edges (or a corner) dragged this far in pixels, in a few steps as a
+    /// real drag arrives, and let go. The window gets the messages Windows sends it through a real drag, so
+    /// everything a real drag does happens; only where the mouse is, and whether Ctrl is held, are made up.
+    /// </summary>
+    internal string DragEdgeForCheck(Window window, EdgeSide? across, EdgeSide? down, int dx, int dy, bool alone = false)
+    {
+        var hwnd = Handle(window);
+        var edge = (across, down) switch
+        {
+            (EdgeSide.Left, null) => WMSZ_LEFT,
+            (EdgeSide.Right, null) => WMSZ_RIGHT,
+            (null, EdgeSide.Top) => WMSZ_TOP,
+            (null, EdgeSide.Bottom) => WMSZ_BOTTOM,
+            (EdgeSide.Left, EdgeSide.Top) => WMSZ_TOPLEFT,
+            (EdgeSide.Right, EdgeSide.Top) => WMSZ_TOPRIGHT,
+            (EdgeSide.Left, EdgeSide.Bottom) => WMSZ_BOTTOMLEFT,
+            (EdgeSide.Right, EdgeSide.Bottom) => WMSZ_BOTTOMRIGHT,
+            _ => 0,
+        };
+        if (hwnd == IntPtr.Zero || edge == 0 || _moving != IntPtr.Zero || IsLocked(hwnd))
+        {
+            return Unstarted(hwnd, edge == 0);
+        }
+
+        GetCursorPos(out var from);
+        return DragForCheck(hwnd, WM_SIZING, edge, from, dx, dy, alone);
+    }
+
+    /// <summary>
+    /// For the layout check: a window dragged by its title bar this far in pixels, in a few steps, and dropped. The
+    /// mouse is taken to be on the middle of its title bar.
+    /// </summary>
+    internal string DragForCheck(Window window, int dx, int dy)
+    {
+        var hwnd = Handle(window);
+        if (hwnd == IntPtr.Zero || _moving != IntPtr.Zero || IsLocked(hwnd))
+        {
+            return Unstarted(hwnd, false);
+        }
+
+        GetWindowRect(hwnd, out var at);
+        return DragForCheck(hwnd, WM_MOVING, 0, new Point { X = (at.Left + at.Right) / 2, Y = at.Top + 12 }, dx, dy, alone: false);
+    }
+
+    private string DragForCheck(IntPtr hwnd, int message, int edge, Point from, int dx, int dy, bool alone)
+    {
+        var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<Rect>());
+        _checkCursor = from;
+        _checkAlone = alone;
+        // What happened, for the check to print when a drag doesn't end as it should: whether the drag began, where
+        // each step put the window, and where it ended once let go.
+        static string Of(Rect rect) => $"{rect.Left},{rect.Top} {rect.Right - rect.Left} x {rect.Bottom - rect.Top}";
+        GetWindowRect(hwnd, out var start);
+        var trace = new List<string> { $"from {Of(start)} px" };
+        void Failed(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e) =>
+            trace.Add($"{e.Exception.GetType().Name}: {e.Exception.Message} {e.Exception.StackTrace?.Split('\n').FirstOrDefault()?.Trim()}");
+        if (Application.Current is { } app)
+        {
+            app.DispatcherUnhandledException += Failed;
+        }
+
+        try
+        {
+            SendMessage(hwnd, WM_ENTERSIZEMOVE, IntPtr.Zero, IntPtr.Zero);
+            if (_moving != hwnd)
+            {
+                trace.Add("the drag didn't begin");
+            }
+
+            const int steps = 4;
+            for (var step = 1; step <= steps; step++)
+            {
+                _checkCursor = new Point { X = from.X + dx * step / steps, Y = from.Y + dy * step / steps };
+                GetWindowRect(hwnd, out var now);
+                Marshal.StructureToPtr(now, buffer, false);
+                SendMessage(hwnd, message, new IntPtr(edge), buffer);
+                var rect = Marshal.PtrToStructure<Rect>(buffer);
+                SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top, SWP_NOZORDER | SWP_NOACTIVATE);
+                GetWindowRect(hwnd, out var after);
+                trace.Add($"step {step} asked {Of(rect)}{(after.Equals(rect) ? string.Empty : $", went to {Of(after)}")}");
+            }
+
+            SendMessage(hwnd, WM_EXITSIZEMOVE, IntPtr.Zero, IntPtr.Zero);
+            GetWindowRect(hwnd, out var end);
+            trace.Add($"let go at {Of(end)}{(_moving == IntPtr.Zero ? string.Empty : ", still taken as dragged")}");
+            return string.Join("; ", trace);
+        }
+        finally
+        {
+            if (Application.Current is { } current)
+            {
+                current.DispatcherUnhandledException -= Failed;
+            }
+
+            _checkCursor = null;
+            _checkAlone = null;
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
+    private readonly record struct SnapLines(int Left, int Top, int Right, int Bottom, bool IsScreen);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect

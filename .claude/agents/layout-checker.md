@@ -15,7 +15,7 @@ Anything in `src/Lucent.Core/Layout/`, either app's `Windows/` folder, `Player/M
 1. Read `docs/specs/windows-and-layout.md` and `docs/specs/skins-and-themes.md`. They say what each path must do.
 2. Read the diff (`git diff origin/main...HEAD`, or the range you were given), then follow every changed method to its callers in both apps.
 3. Walk each path below through the changed code, on Windows and on the Mac, and ask what the change does to it:
-   - separate windows, which get as much care as the single window (see the next section): each window opening and closing with the others in any combination, snapping, link, locks, dragging an edge, remembered places;
+   - separate windows, which get as much care as the single window (see the next section): each window opening and closing with the others in any combination, snapping, link, locks, dragging an edge or a corner, dropping a window near the block, remembered places;
    - player size: enlarged, back to normal, and with windows docked to it;
    - single window: turning it on, turning it off, resizing, opening and closing a panel, dividers, the equalizer folding, the lines beside and under the player (wider column, bigger player), a window too small for every panel (one waits out of sight, and still gets a place when single window ends), a classic skin's column narrowing and getting its width back;
    - Lucent full screen: on, off, and on then off from single window;
@@ -27,7 +27,7 @@ Anything in `src/Lucent.Core/Layout/`, either app's `Windows/` folder, `Player/M
    - reset to default layout;
    - screens: 100% and 150% scaling, a small screen, a second screen.
 4. After every switch between modes, and every time a window opens or closes with the windows apart, the shown windows must end flush: one clean rectangle, edges lined up with their neighbours, nothing overhanging, no gaps, and symmetrical where the layout is. "Nothing overlaps" is not enough.
-5. Check the automated checks keep up. A new or changed path needs a scenario in `tools/LayoutCheck` (the shared maths; `DockedBlockCheck.cs` for separate windows) or in each app's `Diagnostics/LayoutCheck*.cs` (the real windows; `LayoutCheck.SeparateWindows.cs` for separate windows), and no existing scenario may be removed or loosened to make the change pass.
+5. Check the automated checks keep up. A new or changed path needs a scenario in `tools/LayoutCheck` (the shared maths; `DockedBlockCheck.cs` for separate windows opening and closing, `EdgeDragCheck.cs` for their edges dragged and windows dropped) or in each app's `Diagnostics/LayoutCheck*.cs` (the real windows; `LayoutCheck.SeparateWindows.cs` and `LayoutCheck.EdgeDrags.cs` for separate windows), and no existing scenario may be removed or loosened to make the change pass.
 6. If `dotnet` is available, run `dotnet run --project tools/LayoutCheck -c Release` and report its result. The apps' own layout checks only run in CI.
 
 ## Separate windows
@@ -49,6 +49,27 @@ With the windows apart, the default is that every window is attached to the play
 - what runs afterwards (`AlignBesidePlayer`, `ShiftColumnUnder`, `FollowColumnBottom`) agrees with where `DockedBlock` put things, and doesn't undo it on the next window that opens, on a restore from minimized, or when the player changes height: the align step still runs after `DockedBlock` places a window (the equalizer opening beside taller visuals relies on it to bring them level), leaves a window alone when another is docked under it, and shortens nothing while another part of the block ends lower; the column under the player stops at a window that one beside the column rests on (only windows outside the player's width count, never the equalizer), and that window's top follows with the bottoms over it, all of them or none.
 
 Any of these that ends with a window floating, overlapping, or overhanging is a risk, even if every single-window path is fine.
+
+### Edges dragged and windows dropped
+
+With the windows apart, an edge between docked windows behaves like a line between panels in the single window, and a window let go near the block ends flush with it. `EdgeDrag` and `WindowSnap` in `src/Lucent.Core/Layout/` hold the rules; each app's `Windows/WindowSnapper.cs` applies them (`BeginEdgeDrag`, `FitEdges`, `SnapMove`, `SettleDropped`), in pixels on Windows as the drag goes and in points on the Mac, where the linked windows follow live and the dragged edge is snapped when the resize ends (`FinishResize`). Walk these through the change on both platforms:
+
+- every edge and corner of every window, with any set of windows round it: the windows that meet across the dragged line where the dragged one is (it, those against it from the other side, those against them, and on along the line while they touch) are one run, and it's resized all together or not at all (dragging the player's side with the equalizer and queue under it resizes every window beside that column, never slides the column under one of them; a corner between two windows resizes both, not one);
+- other runs on the same line follow so it stays straight, each all together or not at all, and the result is the same whichever window of a run the line is dragged by;
+- the line stops where the first window on it is at its smallest, and every linked edge ends exactly on the line, so no gap or overlap opens anywhere along it;
+- the player and the equalizer are resized only by the player's own edges (the equalizer takes the player's width), a window that sizes itself by nothing, and a locked window by nothing at all: a run with one of them in it stays as it is, so two lines that happen to be level (under the equalizer, and between the visuals and the analyzer) move one without the other, and an edge dragged where it meets one of them moves alone;
+- a window lying over another as the drag begins is no wall to an edge under it, and ordinary windows are none to its own edges; the player and locked windows always are, and so is a window docked in the block that something lies over;
+- nothing that moves ends over a window it began clear of: the edge stops flush against it (a locked one says it's locked once the mouse pushes on), and a corner stops only the edge that has gone less far in;
+- with Ctrl (Mac ⌘) held, only the dragged window is resized, and it stops only at the player and locked windows;
+- the player's own drag: its width follows the mouse and its height its shape (the rule is given the shape only for Lucent's own player as a window; a classic skin's player and the single window have none and their edges are ordinary ones), the column under it follows its bottom edge in the apps (`ShiftColumnUnder`), the linked windows' other edges are left where those steps put them, and by no edge does the player, or the equalizer under it, grow over a locked window, nor up over a window above it; on the Mac, where the edge is brought back when the mouse lets go, the player's scale must follow the size it's brought back to (`PlayerFitted`), or `KeepPlayerWidth` puts it back to where the mouse let go;
+- on the Mac, a size set from code reaches a window a layout pass later (`Bounds` and `Resized` lag the setter), so anything that reads a window's box right after `Placement.Place` gets the old size;
+- a window dragged by its title bar docks before it lines up: a facing edge of a window really beside it, or the inside of a screen edge, wins over an alignment with a window further off, and windows carried together each snap only to the edges of their own screen;
+- a window that's dropped closes a gap of up to 32 units without leaving a window it was already docked to, takes its neighbours' lines when its edges end within snapping's reach of them, never ends over another window or under its smallest, and stays put when it's already flush or was only clicked;
+- on Windows, the snapper follows a window through a hook on its handle (`WindowSnapper.Add`): a window given its handle before it's first shown (`EnsureHandle`, as the queue and the library are when Lucent starts with them closed) has no root visual yet, so the hook has to be found by the handle, or that window never snaps, docks when dropped, or resizes its neighbours;
+- at 150% and 175% on Windows, places are whole pixels and flush is three or four of them (`Flush(hwnd)`): a rule that holds in Lucent's units has to hold there too (`EdgeDragCheck.cs` runs the tidy layouts in pixels);
+- the paths that share the snapper and must be as they were: the player carrying its docked windows, link to player, swaps by dropping on another window, locks, a window dragged across screens at different scaling (Windows), the dragged edge snapping only ahead of the mouse, and the single window (which has no edges of its own windows to drag).
+
+A drag that ends with windows one over another, a gap along a line that was flush, or one of two windows on a line left behind is a risk.
 
 ## Report
 
