@@ -38,6 +38,12 @@ internal static partial class LayoutCheck
         (820, 560), (700, 900), (1000, 420), (500, 1000), (860, 480),
     };
 
+    /// <summary>
+    /// How far above the Dock the visuals are left for the reopened run. The Dock on the small runner was seen 5 points
+    /// shorter with the player minimized into it than without.
+    /// </summary>
+    private const double ClearOfDock = 20;
+
     /// <summary>True when Lucent was opened to run this check.</summary>
     public static bool IsAsked => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LUCENT_LAYOUT_CHECK"));
 
@@ -89,7 +95,20 @@ internal static partial class LayoutCheck
             // stretched to the bottom of the column under the player when Lucent reopens, which the
             // reopened run would count as moved.
             visuals.SetTop(visuals.Top() + 40);
+
+            // And clear of the Dock. macOS lifts a window that hangs under the Dock as it's put on the screen (back
+            // from minimizing, and as Lucent reopens), and on a small screen the Dock is a few points taller or
+            // shorter each time (it shrinks to fit one more icon), so the reopened run would count that as moved too.
+            var screen = Placement.WorkArea(visuals);
+            var under = visuals.Top() + visuals.ActualHeight() - (screen.Bottom - ClearOfDock);
+            if (under > 0)
+            {
+                visuals.Height = Math.Max(visuals.MinHeight, visuals.ActualHeight() - under);
+            }
+
             await Task.Delay(TimeSpan.FromMilliseconds(500));
+            lines.Add($"left for next time: the visuals at {Describe(visuals)}, on a screen of {Describe(screen)}" +
+                (under > 0 ? $", {under:0} shorter to end clear of the Dock" : string.Empty));
 
             Doing("the app menu, and minimizing");
             lines.AddRange(CheckAppMenu());
