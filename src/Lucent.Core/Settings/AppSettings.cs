@@ -647,6 +647,7 @@ public sealed class AppSettings
         ["Sakura Storm"] = "Flourish",
         ["Cardioid Loom"] = "Lidar Street",
         ["Bead Curtain"] = "Chrome Taffy",
+        ["Motion Blur"] = "Arcology",
         ["Winamp Classic Spectrum"] = "Classic Spectrum",
         ["Winamp Classic Oscilloscope"] = "Classic Oscilloscope",
     };
