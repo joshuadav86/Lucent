@@ -257,6 +257,51 @@ public partial class EditorWindow
         return await SaveVideoAsync(target, File.Exists(target));
     }
 
+    // ---- Convert to (right-click) ----
+
+    // The formats on the waveform's right-click Convert to menu, sound first: each opens the Save a copy box on it.
+    private static readonly (string Header, VideoCopyFormat Format)[] ConvertFormats =
+    {
+        ("WAV…", VideoCopyFormat.Wav),
+        ("FLAC…", VideoCopyFormat.Flac),
+        ("MP3…", VideoCopyFormat.Mp3),
+        ("MP4 (H.264)…", VideoCopyFormat.H264),
+        ("MP4 (HEVC, smaller)…", VideoCopyFormat.Hevc),
+    };
+
+    /// <summary>
+    /// Adds "Convert to" (or "Convert selection to") to the waveform's right-click menu on a video: its sound as WAV,
+    /// FLAC or MP3, or the video as an H.264 or HEVC MP4. Each opens the Save a copy box on that format, as Export ›
+    /// Smaller copy or other format does.
+    /// </summary>
+    private void AddConvertMenu(ContextMenu menu, bool onSelection)
+    {
+        if (!IsVideo)
+        {
+            return;
+        }
+
+        var parent = new MenuItem
+        {
+            Header = onSelection ? "Convert selection to" : "Convert to",
+            ToolTip = "Save a copy as another file: just the sound, or a video",
+        };
+        foreach (var (header, format) in ConvertFormats)
+        {
+            if (format == VideoCopyFormat.H264)
+            {
+                parent.Items.Add(new Separator());
+            }
+
+            var item = new MenuItem { Header = header };
+            item.Click += async (_, _) => await SaveCopyAsync(format);
+            parent.Items.Add(item);
+        }
+
+        menu.Items.Add(new Separator());
+        menu.Items.Add(parent);
+    }
+
     // ---- Saving frames and GIFs ----
 
     private void OnSavePicturesMenu(object sender, RoutedEventArgs e)
@@ -284,9 +329,10 @@ public partial class EditorWindow
 
     /// <summary>
     /// Saves a copy of the selection (or the whole video), re-encoded smaller or in another format, after asking how.
-    /// The pictures are the original video's and follow the edit, as the frames and GIFs do.
+    /// The pictures are the original video's and follow the edit, as the frames and GIFs do. The box starts on
+    /// <paramref name="format"/> when given (the right-click Convert to menu).
     /// </summary>
-    private async Task SaveCopyAsync()
+    private async Task SaveCopyAsync(VideoCopyFormat? format = null)
     {
         if (_videoEdit is not { } video || _session is not { } session || IsBusy)
         {
@@ -313,7 +359,7 @@ public partial class EditorWindow
             return;
         }
 
-        if (VideoCopyWindow.Ask(this, video, audio, from, to, size) is not { } choice)
+        if (VideoCopyWindow.Ask(this, video, audio, from, to, size, format) is not { } choice)
         {
             return;
         }

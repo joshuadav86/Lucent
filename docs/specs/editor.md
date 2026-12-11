@@ -9,7 +9,7 @@ The "Video and audio editor" opens from the title bar's waveform button or a son
 - **VST3 plugins:** an Inserts strip (I) beside the waveform with numbered slots, bypass (B), live through Play. Plugin browser with search, types, makers, and favorites. Chains save as `.lucentchain`; REAPER `.RfxChain` imports.
 - **Stems:** splits vocals, drums, bass, and other with Demucs (HTDemucs), on the GPU when it passes a quality check, else the processor. The Listen… window mixes them; saved stems go to a Stems folder.
 - **Beats, key, and loops:** BPM and key detection, a beat grid, and a loop maker that snaps to beats and shows bars/beats. Loops save as WAV.
-- **Video:** trim and delete on MP4/MOV without re-encoding, frame and GIF export. See [Video](video.md).
+- **Video:** trim and delete on MP4/MOV without re-encoding, frame and GIF export, and right-click **Convert to** (WAV, FLAC, MP3, or H.264/HEVC MP4). See [Video](video.md).
 - **Saving:** save over, or "Save as new version" in MP3, FLAC, WAV, or AIFF. The same window converts files in batches.
 - The editor feeds the visuals and analyzer while it plays, after plugins and before its own volume.
 
