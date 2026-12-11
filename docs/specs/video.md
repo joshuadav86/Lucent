@@ -5,7 +5,7 @@
 - Plays video files (MP4, MOV, MKV, WebM, and anything libVLC reads) and video radio stations.
 - Pictures show in the **Video window** (P), a small modular window like the analyzer. It opens by itself for a video and closes 1.5 s after if it opened itself. Click toggles play/pause there (on purpose, unlike the visuals).
 - Sound goes through Lucent's player, so the EQ, visuals, and bit-perfect output still apply.
-- In the editor: trim and delete on MP4/MOV without re-encoding, export frames and GIFs, and save a smaller copy (H.264/HEVC MP4, or sound as MP3/FLAC/WAV). See [Editor](editor.md).
+- In the editor: trim and delete on MP4/MOV without re-encoding, export frames and GIFs, and save a smaller copy (H.264/HEVC MP4, or sound as MP3/FLAC/WAV). The waveform's right-click **Convert to** (or **Convert selection to**) (or **Convert clip to** on a split video) opens the same Save a copy box on WAV, FLAC, MP3, H.264, or HEVC. See [Editor](editor.md).
 
 ## Windows and Mac
 

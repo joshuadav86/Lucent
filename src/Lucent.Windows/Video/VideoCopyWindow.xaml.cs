@@ -22,7 +22,7 @@ public partial class VideoCopyWindow : Window
     private readonly int _videoHeight;
     private VideoCopyChoice _choice;
 
-    private VideoCopyWindow(VideoEdit video, AudioBuffer audio, double from, double to, (int Width, int Height) size)
+    private VideoCopyWindow(VideoEdit video, AudioBuffer audio, double from, double to, (int Width, int Height) size, VideoCopyFormat? format)
     {
         InitializeComponent();
         _video = video;
@@ -31,7 +31,7 @@ public partial class VideoCopyWindow : Window
         _to = to;
         (_videoWidth, _videoHeight) = size;
         var path = video.Movie.Path;
-        var last = VideoCopy.LastChoice;
+        var last = format is { } picked ? VideoCopy.LastChoice with { Format = picked } : VideoCopy.LastChoice;
         var folder = Directory.Exists(Path.GetDirectoryName(last.Path)) ? Path.GetDirectoryName(last.Path)! : Path.GetDirectoryName(path) ?? string.Empty;
         _choice = last with { Path = UniqueFile(Path.Combine(folder, Path.GetFileNameWithoutExtension(path) + " (copy)" + VideoCopy.Extension(last.Format))) };
         FullSizeChoice.Content = $"Full ({Math.Min(_videoWidth, _videoHeight)}p)";
@@ -42,11 +42,13 @@ public partial class VideoCopyWindow : Window
 
     /// <summary>
     /// Asks how to save a copy of the stretch from <paramref name="from"/> to <paramref name="to"/> (seconds of the
-    /// edit) of a video whose pictures are <paramref name="size"/>. Returns the choice, or null if cancelled.
+    /// edit) of a video whose pictures are <paramref name="size"/>, starting on <paramref name="format"/> if given
+    /// (the right-click Convert to menu), else on last time's. Returns the choice, or null if cancelled.
     /// </summary>
-    public static VideoCopyChoice? Ask(Window owner, VideoEdit video, AudioBuffer audio, double from, double to, (int Width, int Height) size)
+    public static VideoCopyChoice? Ask(Window owner, VideoEdit video, AudioBuffer audio, double from, double to, (int Width, int Height) size,
+        VideoCopyFormat? format = null)
     {
-        var window = new VideoCopyWindow(video, audio, from, to, size) { Owner = owner };
+        var window = new VideoCopyWindow(video, audio, from, to, size, format) { Owner = owner };
         if (window.ShowDialog() != true)
         {
             return null;

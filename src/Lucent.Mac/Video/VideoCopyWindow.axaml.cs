@@ -34,13 +34,15 @@ public partial class VideoCopyWindow : Window
 
     /// <summary>
     /// Asks how to save a copy of the stretch from <paramref name="from"/> to <paramref name="to"/> (seconds of the
-    /// edit) of a video whose pictures are <paramref name="size"/>. Returns the choice, or null if cancelled.
+    /// edit) of a video whose pictures are <paramref name="size"/>, starting on <paramref name="format"/> if given
+    /// (the right-click Convert to menu), else on last time's. Returns the choice, or null if cancelled.
     /// </summary>
     /// <remarks>Windows' version waits in ShowDialog; Avalonia's dialogs are awaited instead.</remarks>
-    public static async Task<VideoCopyChoice?> AskAsync(Window owner, VideoEdit video, AudioBuffer audio, double from, double to, (int Width, int Height) size)
+    public static async Task<VideoCopyChoice?> AskAsync(Window owner, VideoEdit video, AudioBuffer audio, double from, double to, (int Width, int Height) size,
+        VideoCopyFormat? format = null)
     {
         var window = new VideoCopyWindow();
-        window.Prepare(video, audio, from, to, size);
+        window.Prepare(video, audio, from, to, size, format);
         if (!await window.ShowDialog<bool>(owner))
         {
             return null;
@@ -50,7 +52,7 @@ public partial class VideoCopyWindow : Window
         return window._choice;
     }
 
-    private void Prepare(VideoEdit video, AudioBuffer audio, double from, double to, (int Width, int Height) size)
+    private void Prepare(VideoEdit video, AudioBuffer audio, double from, double to, (int Width, int Height) size, VideoCopyFormat? format)
     {
         _video = video;
         _audio = audio;
@@ -58,7 +60,7 @@ public partial class VideoCopyWindow : Window
         _to = to;
         (_videoWidth, _videoHeight) = size;
         var path = video.Movie.Path;
-        var last = VideoCopy.LastChoice;
+        var last = format is { } picked ? VideoCopy.LastChoice with { Format = picked } : VideoCopy.LastChoice;
         var folder = Directory.Exists(Path.GetDirectoryName(last.Path)) ? Path.GetDirectoryName(last.Path)! : Path.GetDirectoryName(path) ?? string.Empty;
         _choice = last with { Path = UniqueFile(Path.Combine(folder, Path.GetFileNameWithoutExtension(path) + " (copy)" + VideoCopy.Extension(last.Format))) };
         FullSizeChoice.Content = $"Full ({Math.Min(_videoWidth, _videoHeight)}p)";
