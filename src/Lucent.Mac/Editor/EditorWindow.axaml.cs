@@ -1067,7 +1067,7 @@ public partial class EditorWindow : Window
 
         AddSilence($"Add silence before {noun}", block.Start);
         AddSilence($"Add silence after {noun}", block.End);
-        AddConvertMenu(menu, onSelection);
+        AddConvertMenu(menu, onSelection, split && !onSelection ? clip : null);
         menu.Open(Waveform);
     }
 

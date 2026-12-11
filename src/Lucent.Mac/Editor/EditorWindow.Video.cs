@@ -284,18 +284,20 @@ public partial class EditorWindow
     };
 
     /// <summary>
-    /// Adds "Convert to" (or "Convert selection to") to the waveform's right-click menu on a video: its sound as WAV,
-    /// FLAC or MP3, or the video as an H.264 or HEVC MP4. Each opens the Save a copy box on that format, as Export ›
-    /// Smaller copy or other format does.
+    /// Adds "Convert to" to the waveform's right-click menu on a video: its sound as WAV, FLAC or MP3, or the video as
+    /// an H.264 or HEVC MP4. Each opens the Save a copy box on that format, as Export › Smaller copy or other format
+    /// does. It converts the selection when the menu is on one, the <paramref name="clip"/> when given (a split video,
+    /// like the menu's other items), else the whole video.
     /// </summary>
-    private void AddConvertMenu(ContextMenu menu, bool onSelection)
+    private void AddConvertMenu(ContextMenu menu, bool onSelection, FrameRange? clip)
     {
         if (!IsVideo)
         {
             return;
         }
 
-        var parent = MenuEntry(onSelection ? "Convert selection to" : "Convert to", tip: "Save a copy as another file: just the sound, or a video");
+        var parent = MenuEntry(onSelection ? "Convert selection to" : clip is null ? "Convert to" : "Convert clip to", enabled: !IsBusy,
+            tip: "Save a copy as another file: just the sound, or a video");
         foreach (var (header, format) in ConvertFormats)
         {
             if (format == VideoCopyFormat.H264)
@@ -304,7 +306,15 @@ public partial class EditorWindow
             }
 
             var item = MenuEntry(header);
-            item.Click += async (_, _) => await SaveCopyAsync(format);
+            item.Click += async (_, _) =>
+            {
+                if (clip is { } range)
+                {
+                    Waveform.Selection = range;
+                }
+
+                await SaveCopyAsync(format);
+            };
             parent.Items.Add(item);
         }
 
