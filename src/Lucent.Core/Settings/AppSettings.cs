@@ -649,6 +649,7 @@ public sealed class AppSettings
         ["Cardioid Loom"] = "Lidar Street",
         ["Bead Curtain"] = "Chrome Taffy",
         ["Motion Blur"] = "Arcology",
+        ["Rainy Window"] = "Polar Night",
         ["Winamp Classic Spectrum"] = "Classic Spectrum",
         ["Winamp Classic Oscilloscope"] = "Classic Oscilloscope",
     };
