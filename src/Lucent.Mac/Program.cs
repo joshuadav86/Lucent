@@ -47,6 +47,10 @@ public static class Program
             return Screenshots.Run(args[1..]);
         }
 
+        // Before Avalonia loads: an error in a framework's tidying up once Lucent has closed is noted in
+        // errors.log and isn't a crash.
+        Lucent.Diagnostics.ClosingDown.Watch(exception => ErrorLog.Write("Closing", exception));
+
         // Settings, playlists and visuals from before Lucent was renamed come across on the first run.
         AppDataFolder.CopyFromOldName();
         // Pre-1.0 builds can start everyone who updates from scratch (see FreshStart.Generation).

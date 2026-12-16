@@ -40,6 +40,10 @@ public static class Program
             return SelfTest.Run(args[1..]);
         }
 
+        // Before WPF loads: an error in its tidying up once Lucent has closed, as when Windows is shutting
+        // down, is noted in errors.log and isn't a crash.
+        Lucent.Diagnostics.ClosingDown.Watch(exception => ErrorLog.Write("Closing", exception));
+
         // Songs opened from Explorer (Lucent as the default player, or Open with). If Lucent is
         // already running, they go to it instead of opening a second one.
         var paths = args.Where(arg => !arg.StartsWith("--", StringComparison.Ordinal)).ToList();

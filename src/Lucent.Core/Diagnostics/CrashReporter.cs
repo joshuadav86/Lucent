@@ -116,7 +116,8 @@ public static class CrashReporter
     /// <summary>Writes a report for an exception that's about to end Lucent. Sent the next time it starts.</summary>
     public static void Record(Exception exception)
     {
-        if (!_enabled || _host is null)
+        // An error in a framework's tidying up after Lucent has finished closing isn't a crash (see ClosingDown).
+        if (!_enabled || _host is null || ClosingDown.Closing)
         {
             return;
         }
