@@ -17,6 +17,7 @@
 - Saved at crash time, sent 2 s after the next start, to Sentry over plain HTTP (no SDK). No DSN in the build means nothing is sent.
 - Everything personal is scrubbed (`CrashReportScrubber`): paths, URLs, emails, user and machine names. No IP or location.
 - Reports carry the GPU, release, uptime, and the tail of `errors.log`.
+- An error thrown once the process is already ending (`ClosingDown`) isn't a crash: every window has closed and everything is saved, and what's left is the frameworks tidying up, which can fail when Windows is shutting down or signing out (WPF's text code throws `DllNotFoundException`). It's noted in `errors.log` as "Closing", no report is kept, and the process ends quietly so Windows records no crash either.
 
 ## Report a bug
 
