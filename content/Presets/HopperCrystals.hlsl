@@ -160,6 +160,8 @@ float hcDepth(int k, float flow, float tall, float seed)
 // Gives false if it comes back out.
 bool hcPit(float2 q, float2 dq, float z, float dz, int k, float2 wide, float tall, float flow, float seed, inout HcHit hit)
 {
+    // One way out: Direct3D's compiler loses track of what is set when a loop returns from its middle.
+    bool stopped = false;
     float wind = hcWind(seed);
     float4 open = hcOpening(k, flow, wide, seed);
     float turn = wind * hcAlong(k, flow);
@@ -185,7 +187,8 @@ bool hcPit(float2 q, float2 dq, float z, float dz, int k, float2 wide, float tal
             hit.deep = hcAlong(k, flow);
             hit.lip = z + dz * wall - roof;
             hit.nook = bed - (z + dz * wall);
-            return true;
+            stopped = true;
+            break;
         }
 
         if (dz > 0.0)
@@ -206,7 +209,8 @@ bool hcPit(float2 q, float2 dq, float z, float dz, int k, float2 wide, float tal
                 hit.deep = hcAlong(k, flow);
                 hit.lip = k == HcStairs - 1 ? 1.0 : -inside;
                 hit.nook = min(min(at.x - open.x, open.z - at.x), min(at.y - open.y, open.w - at.y));
-                return true;
+                stopped = true;
+                break;
             }
             k++;
             open = next;
@@ -217,7 +221,7 @@ bool hcPit(float2 q, float2 dq, float z, float dz, int k, float2 wide, float tal
         else
         {
             if (k == 0)
-                return false;
+                break;
             k--;
             open = hcOpening(k, flow, wide, seed);
             turn = wind * hcAlong(k, flow);
@@ -225,7 +229,7 @@ bool hcPit(float2 q, float2 dq, float z, float dz, int k, float2 wide, float tal
             roof = k > 0 ? hcDepth(k - 1, flow, tall, seed) : 0.0;
         }
     }
-    return false;
+    return stopped;
 }
 
 // The three numbers of v put in the order (across, up, out) for a face on `axis`, and back.
@@ -277,6 +281,7 @@ bool hcFace(int i, float3 o, float3 d, int axis, float side, int k, inout HcHit 
     hit.crystal = i;
     hit.axis = axis;
     hit.side = side;
+    bool found = false;
     if (k < 0)
     {
         k = 0;
@@ -287,17 +292,18 @@ bool hcFace(int i, float3 o, float3 d, int axis, float side, int k, inout HcHit 
         {
             hit.t = 0.0;
             hit.stair = -1;
-            hit.normal = hcFromFace(float3(0.0, 0.0, side), axis);
+            hit.normal = float3(0.0, 0.0, 1.0);
             hit.deep = 0.0;
             hit.lip = min(-inside, min(h.x - abs(fo.x), h.y - abs(fo.y)));
             hit.nook = 1.0;
-            return true;
+            found = true;
         }
     }
-    if (!hcPit(fo.xy, fd.xy, h.z - fo.z, -fd.z, k, wide, h.z, flow, seed, hit))
-        return false;
-    hit.normal = hcFromFace(float3(hit.normal.xy, hit.normal.z * side), axis);
-    return true;
+    if (!found)
+        found = hcPit(fo.xy, fd.xy, h.z - fo.z, -fd.z, k, wide, h.z, flow, seed, hit);
+    if (found)
+        hit.normal = hcFromFace(float3(hit.normal.xy, hit.normal.z * side), axis);
+    return found;
 }
 
 // The lips of a crystal: bars that grow along its edges from three of its corners, ahead of its faces, as bismuth's
@@ -309,7 +315,7 @@ void hcLips(int i, float3 lo, float3 ld, inout HcHit best)
     for (int n = 0; n < 4; n++)
     {
         float4 pick = frac(float4(0.754, 0.569, 0.618, 0.414) * (i * 4.0 + n + 1.0));
-        int axis = (n + i) % 3;
+        int axis = (int)((uint)(n + i) % 3u);
         float3 corner = float3(pick.x < 0.5 ? -1.0 : 1.0, pick.y < 0.5 ? -1.0 : 1.0, pick.z < 0.5 ? -1.0 : 1.0);
         float3 along = float3(axis == 0 ? 1.0 : 0.0, axis == 1 ? 1.0 : 0.0, axis == 2 ? 1.0 : 0.0);
         float length2 = dot(h, along) * (0.3 + 0.35 * pick.w + 0.25 * HcPush);
@@ -345,9 +351,8 @@ float2 hcCube(int i, float3 lo, float3 ld)
     float3 enter = a - b;
     float3 leave = a + b;
     float t = max(max(enter.x, enter.y), enter.z);
-    if (t < 0.0 || t > min(min(leave.x, leave.y), leave.z))
-        return float2(-1.0, 0.0);
-    return float2(t, enter.x >= enter.y && enter.x >= enter.z ? 0.0 : (enter.y >= enter.z ? 1.0 : 2.0));
+    bool missed = t < 0.0 || t > min(min(leave.x, leave.y), leave.z);
+    return float2(missed ? -1.0 : t, enter.x >= enter.y && enter.x >= enter.z ? 0.0 : (enter.y >= enter.z ? 1.0 : 2.0));
 }
 
 // Whether a ray passes near enough to crystal i to meet it.
@@ -410,6 +415,7 @@ HcHit hcTrace(float3 o, float3 d, int skip)
 // Whether another crystal than `skip` stands between o and a lamp `most` away along d.
 bool hcShaded(float3 o, float3 d, int skip, float most)
 {
+    bool hidden = false;
     [loop]
     for (int i = 0; i < HcCrystals; i++)
     {
@@ -418,9 +424,12 @@ bool hcShaded(float3 o, float3 d, int skip, float most)
             continue;
         float t = hcCube(i, hcInto(at, i), hcAim(d, i)).x;
         if (t >= 0.0 && t < most)
-            return true;
+        {
+            hidden = true;
+            break;
+        }
     }
-    return false;
+    return hidden;
 }
 
 // The colours of bismuth's oxide skin: light bouncing off its top and its bottom adds up for some colours and
