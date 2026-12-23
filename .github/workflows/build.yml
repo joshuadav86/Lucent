@@ -109,7 +109,9 @@ jobs:
           done
           gh pr list --state merged --label "not in what's new" --limit 1000 --json mergeCommit --jq '.[].mergeCommit.oid' \
             >> website-changes.txt || echo "::warning::Couldn't read which changes are labelled \"not in what's new\"."
-          wc -l website-changes.txt windows-changes.txt mac-changes.txt
+          # Which visuals each change replaced, so what's new can name them.
+          tools/ci/replaced-visuals.sh "$GITHUB_SHA" > replaced-visuals.txt || echo "::warning::Couldn't list the replaced visuals."
+          wc -l website-changes.txt windows-changes.txt mac-changes.txt replaced-visuals.txt
 
       - uses: actions/upload-artifact@v4
         if: steps.check.outputs.app == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -119,6 +121,7 @@ jobs:
             website-changes.txt
             windows-changes.txt
             mac-changes.txt
+            replaced-visuals.txt
 
   # The audio editor's stem splitter model: Demucs' HTDemucs exported to ONNX and checked against Demucs
   # itself (see tools/StemModel). It's cached until the export changes, tested by the Windows and Mac
@@ -566,7 +569,7 @@ jobs:
           # GitHub refuses an empty file, so a change list with nothing in it stays off (the apps read a
           # missing one as empty).
           changes=()
-          for list in website-changes.txt windows-changes.txt mac-changes.txt; do
+          for list in website-changes.txt windows-changes.txt mac-changes.txt replaced-visuals.txt; do
             if [ -s "$list" ]; then changes+=("$list"); fi
           done
           gh release delete latest --cleanup-tag --yes || true
