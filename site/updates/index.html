@@ -13,9 +13,7 @@
 <link rel="icon" type="image/svg+xml" href="../img/lens.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="../img/lens-32.png">
 <link rel="apple-touch-icon" href="../img/lens-180.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../fonts/fonts.css">
 <style>
 /* The main page's Linework look: true black, warm white type, thin lines. Only the pictures carry color. */
 :root {
@@ -345,6 +343,20 @@ footer .credits { flex-basis: 100%; font-size: 13px; opacity: .8; }
 // The new visuals play as muted loops. With reduced motion asked for, they stay on their first frame.
 if (matchMedia("(prefers-reduced-motion: reduce)").matches)
   document.querySelectorAll("video").forEach(v => { v.removeAttribute("autoplay"); v.pause(); });
+
+// The download count shows where visitors came from. Nothing is kept in the browser for that: the source is
+// read from this page's address or the page that linked here, and the links back to the home page carry it.
+(() => {
+  const q = new URLSearchParams(location.search);
+  let ref = "";
+  try { ref = document.referrer ? new URL(document.referrer).hostname : ""; } catch (e) {}
+  if (ref.endsWith("lucentaudio.net")) ref = "";
+  const src = (q.get("utm_source") || q.get("from") || ref).toLowerCase().replace(/[^a-z0-9.\-_]/g, "").slice(0, 60);
+  if (!src || src === "direct") return;
+  addEventListener("DOMContentLoaded", () => document.querySelectorAll('a[href="../"], a[href^="../#"]').forEach(a => {
+    a.setAttribute("href", "../?from=" + src + a.getAttribute("href").slice(3));
+  }));
+})();
 </script>
 
 <footer>
