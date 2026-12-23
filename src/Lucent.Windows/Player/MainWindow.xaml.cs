@@ -173,6 +173,8 @@ public partial class MainWindow : Window
         }
 
         PreviewMouseWheel += OnPreviewMouseWheel;
+        // Places saved before Lucent was drawn at each screen's own scaling, carried over before any is read.
+        ScreenArea.CarryOver(_settings);
         SetUpWindowPlaces();
         SetUpSavedLayouts();
         SetUpLucentFullScreen();
@@ -187,8 +189,7 @@ public partial class MainWindow : Window
         if (Saved("Player") is { } placement)
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Left = placement.Left;
-            Top = placement.Top;
+            ScreenArea.MoveTo(this, placement);
         }
         else
         {
@@ -589,17 +590,30 @@ public partial class MainWindow : Window
         }
 
         window.WindowStartupLocation = WindowStartupLocation.Manual;
-        window.Left = left;
-        window.Top = top;
+        ScreenArea.MoveTo(window, left, top);
         window.Width = width;
         window.Height = height;
+    }
+
+    /// <summary>Puts a window back at a place it was saved at, on whichever screen that was, unless it's locked where it is.</summary>
+    private static void Place(Window window, WindowBounds saved)
+    {
+        if (WindowLocks.Holds(window))
+        {
+            return;
+        }
+
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        ScreenArea.MoveTo(window, saved);
+        window.Width = saved.Width;
+        window.Height = saved.Height;
     }
 
     private void RestorePlacement(ToolWindow window)
     {
         if (Saved(window.PlacementName) is { } placement)
         {
-            Place(window, placement.Left, placement.Top, placement.Width, placement.Height);
+            Place(window, placement);
             return;
         }
 
@@ -608,8 +622,8 @@ public partial class MainWindow : Window
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         var height = Math.Max(window.Height, ColumnTop - Top + (_queue.IsVisible ? _queue.ActualHeight : 0));
         window.Height = Math.Min(height, work.Height);
-        window.Left = Left - window.Width >= work.Left ? Left - window.Width : Math.Min(Left + ActualWidth, work.Right - window.Width);
-        window.Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - window.Height));
+        ScreenArea.MoveTo(window, Left - window.Width >= work.Left ? Left - window.Width : Math.Min(Left + ActualWidth, work.Right - window.Width),
+            Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - window.Height)));
     }
 
     /// <summary>Docks a window back against the player: the queue under it, the visuals to its right, the library to its left.</summary>
@@ -618,20 +632,17 @@ public partial class MainWindow : Window
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         if (window == _queue)
         {
-            window.Left = Left;
-            window.Top = ColumnTop;
+            ScreenArea.MoveTo(window, Left, ColumnTop);
             window.Width = ActualWidth;
         }
         else if (window == _visuals)
         {
-            window.Left = Left + ActualWidth;
-            window.Top = Top;
+            ScreenArea.MoveTo(window, Left + ActualWidth, Top);
             window.Height = Math.Max(window.Height, ColumnTop - Top + (_queue.IsVisible ? _queue.ActualHeight : 0));
         }
         else
         {
-            window.Left = Left - (window.ActualWidth > 0 ? window.ActualWidth : window.Width);
-            window.Top = Top;
+            ScreenArea.MoveTo(window, Left - (window.ActualWidth > 0 ? window.ActualWidth : window.Width), Top);
         }
     }
 
@@ -671,8 +682,7 @@ public partial class MainWindow : Window
             height = Math.Max(window.MinHeight, Math.Min(height, below ? roomBelow : roomAbove));
             window.Width = ActualWidth;
             window.Height = height;
-            window.Left = Left;
-            window.Top = below ? playerBottom : Top - height;
+            ScreenArea.MoveTo(window, Left, below ? playerBottom : Top - height);
             return;
         }
 
@@ -719,8 +729,7 @@ public partial class MainWindow : Window
             }
         }
 
-        window.Left = left;
-        window.Top = top;
+        ScreenArea.MoveTo(window, left, top);
         window.Height = Math.Max(window.MinHeight, Math.Min(bottom - top, area.Height));
     }
 
@@ -1077,20 +1086,17 @@ public partial class MainWindow : Window
 
     private static bool IsOnScreen(Window window) =>
         IsOnScreen(new Rect(window.Left, window.Top, window.ActualWidth > 0 ? window.ActualWidth : window.Width,
-            window.ActualHeight > 0 ? window.ActualHeight : window.Height));
+            window.ActualHeight > 0 ? window.ActualHeight : window.Height), ScreenArea.ScaleOf(window), window);
 
     /// <summary>True when enough of the rectangle is on the screens to grab its title bar.</summary>
-    private static bool IsOnScreen(Rect bounds)
+    private static bool IsOnScreen(Rect bounds, double scale = 0, Window? window = null)
     {
         if (double.IsNaN(bounds.Left) || double.IsNaN(bounds.Top) || double.IsNaN(bounds.Width) || double.IsNaN(bounds.Height))
         {
             return false;
         }
 
-        var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
-            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        var visible = Rect.Intersect(screen, bounds);
-        return !visible.IsEmpty && visible.Width >= 100 && visible.Height >= 40;
+        return ScreenArea.IsOnScreen(bounds, 100, 40, scale, window);
     }
 
     /// <summary>A saved position, if it's still on one of the screens.</summary>
@@ -1101,7 +1107,7 @@ public partial class MainWindow : Window
             return null;
         }
 
-        return IsOnScreen(new Rect(bounds.Left, bounds.Top, bounds.Width, bounds.Height)) ? bounds : null;
+        return IsOnScreen(new Rect(bounds.Left, bounds.Top, bounds.Width, bounds.Height), bounds.Scale) ? bounds : null;
     }
 
     private void SavePlacements()
@@ -1165,6 +1171,7 @@ public partial class MainWindow : Window
                 Top = bounds.Top,
                 Width = bounds.Width,
                 Height = bounds.Height,
+                Scale = ScreenArea.ScaleOf(window),
                 Docked = isDocked,
                 // Put there by hand for as long as it stays apart from the player's block.
                 ByHand = window != this && (window.IsVisible ? !isDocked && (wasByHand || _movedByHand.Contains(window)) : wasByHand),

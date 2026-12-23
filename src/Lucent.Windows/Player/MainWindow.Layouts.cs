@@ -134,7 +134,10 @@ public partial class MainWindow
             }
             else
             {
-                layout.Windows[key] = new WindowBounds { Left = window.Left, Top = window.Top, Width = SizeOf(window).Width, Height = SizeOf(window).Height };
+                layout.Windows[key] = new WindowBounds
+                {
+                    Left = window.Left, Top = window.Top, Width = SizeOf(window).Width, Height = SizeOf(window).Height, Scale = ScreenArea.ScaleOf(window),
+                };
             }
         }
 
@@ -236,8 +239,7 @@ public partial class MainWindow
             if (SizesItself(window))
             {
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.Left = place.Left;
-                window.Top = place.Top;
+                ScreenArea.MoveTo(window, place.Left, place.Top);
             }
             else
             {

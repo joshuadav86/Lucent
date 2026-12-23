@@ -52,14 +52,13 @@ public partial class MainWindow
 
         if (window.ResizeMode is ResizeMode.CanResize or ResizeMode.CanResizeWithGrip)
         {
-            Place(window, saved.Left, saved.Top, saved.Width, saved.Height);
+            Place(window, saved);
         }
         else if (!WindowLocks.Holds(window))
         {
             // A window that sizes itself (the equalizer) only goes back to where it was.
             window.WindowStartupLocation = WindowStartupLocation.Manual;
-            window.Left = saved.Left;
-            window.Top = saved.Top;
+            ScreenArea.MoveTo(window, saved);
         }
 
         return true;

@@ -125,6 +125,7 @@ public static class SavedLayouts
     public static WindowBounds Copy(WindowBounds bounds) => new()
     {
         Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Docked = bounds.Docked, ByHand = bounds.ByHand,
+        Scale = bounds.Scale,
     };
 
     /// <summary>

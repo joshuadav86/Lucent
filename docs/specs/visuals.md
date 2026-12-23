@@ -28,7 +28,7 @@
 
 ## Windows
 
-Direct3D 11. HLSL compiles as it loads (`Visualizer/Renderer.cs`, `ShaderCache.cs`). Video recording converts frames to NV12 on the GPU for Media Foundation.
+Direct3D 11. HLSL compiles as it loads (`Visualizer/Renderer.cs`, `ShaderCache.cs`). Video recording converts frames to NV12 on the GPU for Media Foundation. The visuals are drawn at the real pixels of the screen they're on, whatever its scaling (`app.manifest`; before, on a screen whose scaling wasn't the main screen's, they were drawn at the main screen's and stretched), as the Mac's are on a Retina screen.
 
 ## Mac
 
