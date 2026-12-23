@@ -45,8 +45,7 @@ public partial class ArtworkWindow : Window
         if (settings.ArtworkWindowLeft is double left && settings.ArtworkWindowTop is double top && IsOnScreen(left, top, Width, Height))
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Left = left;
-            Top = top;
+            Windows.ScreenArea.MoveTo(this, left, top, Windows.ScreenArea.ScaleFor(new Rect(left, top, Width, Height), 0, this));
         }
         else
         {
@@ -392,10 +391,6 @@ public partial class ArtworkWindow : Window
     /// <summary>True when enough of the window's title bar would be on a screen to grab it.</summary>
     private static bool IsOnScreen(double left, double top, double width, double height)
     {
-        var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
-            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        var titleBar = new Rect(left, top, width, 36);
-        var visible = Rect.Intersect(screen, titleBar);
-        return !visible.IsEmpty && visible.Width >= 80 && visible.Height >= 20;
+        return Windows.ScreenArea.IsOnScreen(new Rect(left, top, width, 36), 80, 20);
     }
 }

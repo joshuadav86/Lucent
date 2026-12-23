@@ -52,6 +52,7 @@ public partial class MainWindow
         {
             await Task.Delay(TimeSpan.FromSeconds(4));
             lines.Add($"screen {Describe(ScreenArea.Of(this))} at {VisualTreeHelper.GetDpi(this).DpiScaleX * 100:0}%");
+            lines.Add($"{(ScreenArea.DrawsAtOwnScale(this) ? "ok" : "MISMATCH")} Lucent is drawn at its screen's own scaling, not stretched to it by Windows");
             lines.Add($"{(InSingleWindow ? "ok" : "MISMATCH")} Lucent opened as a single window the first time");
             if (!InSingleWindow)
             {

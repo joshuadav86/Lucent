@@ -55,6 +55,9 @@ using Lucent.Layout;
 //     takes the windows on its line along and the ones against it give way, all of them or none, down to their
 //     smallest, with nothing ending over a window it began clear of; and a window dropped a little off its place
 //     ends docked again on every side it was.
+//   - screens with different scaling (ScreenScales, checked in ScreenScalesCheck.cs): a saved window place is found
+//     on the right screen by the scaling it was saved with, and places kept by the Lucent that Windows stretched
+//     land on the same pixels in each screen's own units.
 // Prints each layout, and exits with 1 if anything's wrong.
 var problems = new List<string>();
 var checkedCount = 0;
@@ -168,6 +171,8 @@ checkedCount += DockedBlockCheck.Run(problems, areas,
 // Separate windows: dragging a window's edge resizes the windows flush against it, and a dropped window ends flush (EdgeDragCheck.cs).
 checkedCount += EdgeDragCheck.Run(problems, areas,
     Sets(1.0).SelectMany(set => set.Windows).GroupBy(window => window.Key).Select(group => group.First()).ToList(), Sets(1.0));
+// Windows whose screens differ in scaling: which screen a saved place is on, and places carried over (ScreenScalesCheck.cs).
+checkedCount += ScreenScalesCheck.Run(problems);
 if (carriedLines == 0)
 {
     problems.Add("Single window dividers: no layout let the player's column be moved, between the library and the visuals.");

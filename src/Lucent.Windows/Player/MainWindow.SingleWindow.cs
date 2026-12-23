@@ -148,7 +148,7 @@ public partial class MainWindow
         var screenArea = new TileRect(screen.Left, screen.Top, screen.Width, screen.Height);
         var place = _settings.SingleWindowPlace is { Width: > 0, Height: > 0 } saved
             ? SingleWindowLayout.OnScreen(new TileRect(saved.Left, saved.Top, saved.Width, saved.Height), screenArea)
-            : SingleWindowLayout.Around(shown.Select(entry => new TileRect(entry.Window.Left, entry.Window.Top,
+            : SingleWindowLayout.Around(shown.Where(entry => ScreenArea.SameUnits(this, entry.Window)).Select(entry => new TileRect(entry.Window.Left, entry.Window.Top,
                 SizeOf(entry.Window).Width, SizeOf(entry.Window).Height)).ToList(), screenArea);
 
         // The frame: the player's title bar across the top, and the panels under it, the player's own among them.
@@ -263,8 +263,7 @@ public partial class MainWindow
         }
         else if (Saved("Player") is { } player)
         {
-            Left = player.Left;
-            Top = player.Top;
+            ScreenArea.MoveTo(this, player);
         }
 
         // Each window where its panel was, docked together just as they looked. One that wasn't a panel goes where
@@ -277,8 +276,7 @@ public partial class MainWindow
                 if (window is EqualizerWindow)
                 {
                     // It sizes itself: it only moves.
-                    window.Left = place.Left;
-                    window.Top = place.Top;
+                    ScreenArea.MoveTo(window, place.Left, place.Top);
                 }
                 else
                 {
@@ -701,8 +699,7 @@ public partial class MainWindow
         _takenOut.Add(window);
         GiveBack(window);
         window.SizeToContent = SizeToContent.Manual;
-        window.Left = Left + at.X;
-        window.Top = Top + at.Y;
+        ScreenArea.MoveTo(window, Left + at.X, Top + at.Y);
         window.Width = size.Width;
         window.Height = size.Height;
         SingleWindow.BringBack(window);
@@ -1057,7 +1054,10 @@ public partial class MainWindow
         var bounds = _singleBeforeFill ?? new Rect(Left, Top, _classicWideWidth ?? _classicWidthBack ?? ActualWidth, ActualHeight);
         if (bounds.Width > 0 && bounds.Height > 0)
         {
-            _settings.SingleWindowPlace = new WindowBounds { Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height };
+            _settings.SingleWindowPlace = new WindowBounds
+            {
+                Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Scale = ScreenArea.ScaleOf(this),
+            };
         }
     }
 

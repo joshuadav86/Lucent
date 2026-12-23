@@ -89,7 +89,8 @@ public partial class MainWindow
     /// other (a closed library waits on the player's left after D, which on a small screen is past the screen's edge).
     /// </summary>
     private bool OnAnotherScreen(WindowBounds saved) =>
-        ScreenArea.IsOnAnotherScreen(this, new Point(saved.Left + saved.Width / 2, saved.Top + saved.Height / 2));
+        ScreenArea.IsOnAnotherScreen(this, new Point(saved.Left + saved.Width / 2, saved.Top + saved.Height / 2),
+            ScreenArea.ScaleFor(new Rect(saved.Left, saved.Top, Math.Max(0, saved.Width), Math.Max(0, saved.Height)), saved.Scale, this));
 
     /// <summary>
     /// D and Reset to default layout put every window back together: after them no window counts as put somewhere by
@@ -126,7 +127,8 @@ public partial class MainWindow
     private (List<(Window Window, DockedWindow Docked)> Block, List<TileRect> Apart) BlockNow(IReadOnlyCollection<Window> without, Window? leaving = null)
     {
         var shown = TiledWindows()
-            .Where(entry => entry.Window != this && entry.Window != leaving && !without.Contains(entry.Window) && !FillsScreen(entry.Window))
+            .Where(entry => entry.Window != this && entry.Window != leaving && !without.Contains(entry.Window) && !FillsScreen(entry.Window)
+                && ScreenArea.SameUnits(this, entry.Window))
             .ToList();
         if (leaving is not null)
         {
@@ -232,8 +234,7 @@ public partial class MainWindow
             if (SizesItself(window))
             {
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.Left = place.Left;
-                window.Top = place.Top;
+                ScreenArea.MoveTo(window, place.Left, place.Top);
             }
             else
             {

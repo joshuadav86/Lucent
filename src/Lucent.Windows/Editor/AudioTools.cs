@@ -184,8 +184,7 @@ public static class AudioTools
         {
             main.AddToSnapping(window);
             window.WindowStartupLocation = WindowStartupLocation.Manual;
-            window.Left = main.Left + x;
-            window.Top = main.Top + y;
+            Windows.ScreenArea.MoveTo(window, main.Left + x, main.Top + y);
             window.Width = width;
             window.Height = height;
             return;
@@ -242,10 +241,7 @@ public static class AudioTools
     /// <summary>True when enough of the window's title bar is on a screen to grab it.</summary>
     private static bool IsOnScreen(Rect bounds)
     {
-        var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
-            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        var titleBar = Rect.Intersect(screen, new Rect(bounds.Left, bounds.Top, bounds.Width, 40));
-        return !titleBar.IsEmpty && titleBar.Width >= 100 && titleBar.Height >= 20;
+        return Windows.ScreenArea.IsOnScreen(new Rect(bounds.Left, bounds.Top, bounds.Width, 40), 100, 20, Windows.ScreenArea.ScaleOf(Application.Current?.MainWindow));
     }
 
     /// <summary>Asks for a song and opens it in the editor.</summary>
