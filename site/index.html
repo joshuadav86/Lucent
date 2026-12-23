@@ -234,6 +234,8 @@ section.band { padding-block: clamp(80px, 9vw, 132px); overflow-x: clip; border-
 .tile img, .tile video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #000; border-radius: var(--r); }
 .tile.big { grid-column: span 2; grid-row: span 2; }
 .tile.big img, .tile.big video { aspect-ratio: auto; flex: 1 1 0; min-height: 0; height: 100%; }
+/* With only three tiles nothing sits in the second row to give the large one its height, so it keeps its own shape. */
+.gallery:not(:has(.tile:nth-child(4))) .tile.big :is(img, video) { aspect-ratio: 16 / 9; flex: none; height: auto; }
 .tile figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 500; }
 .tile figcaption span { font-size: 14px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 @keyframes tileIn { from { opacity: .3; transform: translateY(8px); } }
@@ -1302,7 +1304,7 @@ footer .credits a { text-decoration: underline; }
   };
   const ALL = [["og",3],["cy",0],["co",5],["co",0],["pa",9],["ge",2],["rt",0],["cy",1],["ms",0],["ge",0],["og",0],["ka",1],["rt",3],["og",1],["pa",4],["ka",0],["rt",1],["co",4],["ge",3],["og",2],["ms",1],["pa",0],["co",3],["rt",2],["ge",1]];
   /* Visuals with a 1280 x 720 clip (clips/<name>-big) for the large first tile, where the 640 x 360 one looks soft. */
-  const BIG = new Set(["chrome-taffy"]);
+  const BIG = new Set(["chrome-taffy", "nautilus", "flourish", "kusudama", "enso", "eightfold", "ribbon-candy", "mandelbulb-bloom", "pulsar-ridges", "hex-fault", "gossamer"]);
   const SHORT = { rt: "Ray traced", pa: "Particles", ge: "Geometric", mi: "Minimal", ka: "Kaleido", og: "Organic", fr: "Fractal", ms: "Music-shaped", cy: "Cyberpunk", co: "Cosmic" };
   const chips = document.getElementById("chips"), gallery = document.getElementById("gallery");
   const famBtn = (key, label, count) => {
