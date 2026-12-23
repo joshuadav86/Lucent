@@ -238,11 +238,14 @@ float4 PSPresent(VSOut input) : SV_Target
         colour = lerp(colour, streaks / 6.0, 0.6);
     }
 
-    // Sharpen: push each pixel away from its neighbours' average. This undoes the slight blur
-    // that builds up as the feedback buffer is re-sampled; supersampled images need less.
+    // Sharpen: push each pixel away from its neighbours' average. This undoes the slight blur that builds up
+    // in a visual that draws over its last frame, as that frame is read again and again; supersampled images
+    // need less. A visual that draws each frame afresh has no such blur, and sharpening it only roughens its
+    // edges, so it's left alone, except when it's drawn smaller than the window and stretched to it.
     float3 neighbours = (previous(uv + float2(texel.x, 0.0)) + previous(uv - float2(texel.x, 0.0))
                        + previous(uv + float2(0.0, texel.y)) + previous(uv - float2(0.0, texel.y))) * 0.25;
-    float sharpen = 0.6 * saturate(1.5 - 0.5 * RenderScale) * lucentLook;
+    float needsIt = max(saturate(DrawsOverLastFrame), saturate((1.0 - RenderScale) * 10.0));
+    float sharpen = 0.6 * saturate(1.5 - 0.5 * RenderScale) * lucentLook * needsIt;
     colour = max(colour + (colour - neighbours) * sharpen, 0.0);
     colour = lerp(colour, intoLucentLight(saturate(colour)), saturate(ClassicLift));
 

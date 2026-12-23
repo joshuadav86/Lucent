@@ -15,6 +15,7 @@ public sealed record PresetSource(string Name, string FilePath, string Code)
     public const int DefaultParticleCount = 262144;
 
     private static readonly Regex SimulatePattern = new(@"\bvoid\s+Simulate\s*\(");
+    private static readonly Regex LastFramePattern = new(@"\bprevious\s*\(");
     private static readonly Regex ParticleCountPattern = new(@"^\s*//\s*Particles:\s*(\d+)", RegexOptions.Multiline);
     private static readonly Regex FamilyPattern = new(@"^\s*//\s*Family:(.*)$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
     private static readonly Regex TagsPattern = new(@"^\s*//\s*Tags:(.*)$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
@@ -40,6 +41,14 @@ public sealed record PresetSource(string Name, string FilePath, string Code)
 
     /// <summary>A particle visual: it defines Simulate (and Spawn and Show) as well as Render. See Shaders/Particles.hlsli.</summary>
     public bool IsParticles { get; } = !IsMilkDropFile(FilePath) && !IsAvsFile(FilePath) && SimulatePattern.IsMatch(Code);
+
+    /// <summary>
+    /// The visual draws over its last frame (it calls previous), which softens the picture a little each
+    /// time, so the engine sharpens it as it's shown. One that draws each frame afresh isn't sharpened.
+    /// A mention of previous( in a comment counts too, which only keeps the sharpening such a visual always
+    /// had. MilkDrop and AVS presets all count: they're made of their last frame, and are shown as before.
+    /// </summary>
+    public bool DrawsOverLastFrame { get; } = IsMilkDropFile(FilePath) || IsAvsFile(FilePath) || LastFramePattern.IsMatch(Code);
 
     /// <summary>How many particles run on Normal detail, from a "// Particles: 300000" line.</summary>
     public int NormalParticleCount { get; } = ReadParticleCount(Code);

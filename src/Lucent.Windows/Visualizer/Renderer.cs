@@ -29,7 +29,7 @@ public sealed partial class Renderer : IDisposable
     private const Format FeedbackFormat = Format.R16G16B16A16_Float;
     private const Format SdrBackBufferFormat = Format.B8G8R8A8_UNorm;
     private const Format HdrBackBufferFormat = Format.R16G16B16A16_Float;
-    // 49 used (CaptionAge is the last, see Common.hlsli), rounded up to whole 16-byte registers.
+    // 50 used (DrawsOverLastFrame is the last, see Common.hlsli), rounded up to whole 16-byte registers.
     private const int ConstantCount = 52;
     private const int ParticleStride = 64;
     private const int MaxParticleCount = 4 * 1024 * 1024;
@@ -816,6 +816,7 @@ public sealed partial class Renderer : IDisposable
         _constants[19] = _frameCount++;
         _constants[23] = LookAmount(AvsVisual.ShownPlain, progress);
         _constants[24] = LookAmount(MilkDropLook.BringsIntoLight, progress);
+        _constants[49] = LookAmount(source => source.DrawsOverLastFrame, progress);
         _constants[25] = moment.BeatPhase;
         _constants[26] = moment.BarPhase;
         _constants[27] = moment.Intensity;
