@@ -230,6 +230,25 @@ public static partial class Screenshots
         return player;
     }
 
+    /// <summary>The tour of where things are, on one of its cards (0 is the welcome), over the single window it dims.</summary>
+    private static Window PreviewTour(int card)
+    {
+        var player = (MainWindow)PreviewSingleWindow(TileStyle.AsTheyAre);
+        var under = Draw(player, null, close: false);
+        var tour = player.PreviewTour(card);
+        Dispatcher.UIThread.RunJobs();
+        // Drawn by itself rather than as the screen shows it, so what's under its dimming shows through.
+        var size = tour.Bounds.Size;
+        var over = new RenderTargetBitmap(new PixelSize((int)Math.Ceiling(size.Width * Scale), (int)Math.Ceiling(size.Height * Scale)), new Vector(96 * Scale, 96 * Scale));
+        over.Render(tour);
+        var from = Lucent.Mac.Windows.Placement.BoundsOf(tour);
+        var to = Lucent.Mac.Windows.Placement.BoundsOf(player);
+        var at = new Point(to.X - from.X, to.Y - from.Y);
+        tour.Close();
+        player.Close();
+        return Compose(size, new (Bitmap, Point)[] { (under, at), (over, new Point(0, 0)) });
+    }
+
     /// <summary>Draws a window, at <paramref name="size"/> if given, the way the catalog draws one.</summary>
     private static Bitmap Draw(Window window, Size? size, bool close = true)
     {

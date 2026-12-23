@@ -107,6 +107,12 @@ public static partial class Screenshots
         ("SingleWindow", () => PreviewSingleWindow(Lucent.Layout.TileStyle.AsTheyAre)),
         ("SingleWindow-Centred", () => PreviewSingleWindow(Lucent.Layout.TileStyle.Centred, artwork: true)),
         ("SingleWindow-Rearranged", () => PreviewSingleWindow(Lucent.Layout.TileStyle.AsTheyAre, rearrange: true)),
+        ("Tour", () => PreviewTour(0)),
+        ("Tour-Sources", () => PreviewTour(1)),
+        ("Tour-Windows", () => PreviewTour(2)),
+        ("Tour-Visuals", () => PreviewTour(3)),
+        ("Tour-Layout", () => PreviewTour(4)),
+        ("Tour-Options", () => PreviewTour(5)),
     };
 
     /// <summary>True while the screenshots are being taken.</summary>

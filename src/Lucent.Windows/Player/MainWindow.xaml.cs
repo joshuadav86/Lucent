@@ -322,6 +322,7 @@ public partial class MainWindow : Window
         RestoreQueue();
         OfferReleaseNotes();
         AddStarterMusic();
+        OfferTour();
         StartOpeningFiles();
         StartStreaming();
     }
@@ -786,7 +787,7 @@ public partial class MainWindow : Window
 
         var group = new List<Window> { this };
         var others = Application.Current.Windows.Cast<Window>()
-            .Where(other => other != this && other.Owner == this && other.IsVisible && other.WindowState == WindowState.Normal
+            .Where(other => other != this && other.Owner == this && other is not TourWindow && other.IsVisible && other.WindowState == WindowState.Normal
                 && !(other == _visuals && _visuals.IsFullscreen) && !WindowLocks.IsLocked(other))
             .ToList();
         static Rect Bounds(Window window) => new(window.Left, window.Top, window.ActualWidth, window.ActualHeight);
@@ -833,7 +834,7 @@ public partial class MainWindow : Window
         window.WindowStartupLocation = WindowStartupLocation.Manual;
         var area = ScreenArea.Of(this);
         var shown = Application.Current.Windows.Cast<Window>()
-            .Where(other => other != window && !moving.Contains(other) && other.IsVisible && other.WindowState == WindowState.Normal
+            .Where(other => other != window && !moving.Contains(other) && other is not TourWindow && other.IsVisible && other.WindowState == WindowState.Normal
                 && (other == this || other.Owner == this) && !(other == _visuals && _visuals.IsFullscreen))
             .Select(other => new Rect(other.Left, other.Top, other.ActualWidth, other.ActualHeight))
             .ToList();
@@ -961,7 +962,7 @@ public partial class MainWindow : Window
     {
         var right = window.Left + window.ActualWidth;
         return Application.Current.Windows.Cast<Window>().Any(other => other != window && (other == this || other.Owner == this)
-            && other.IsVisible && other.WindowState == WindowState.Normal && Math.Abs(other.Left - right) < 2
+            && other is not TourWindow && other.IsVisible && other.WindowState == WindowState.Normal && Math.Abs(other.Left - right) < 2
             && other.Top < window.Top + window.ActualHeight && other.Top + other.ActualHeight > window.Top);
     }
 

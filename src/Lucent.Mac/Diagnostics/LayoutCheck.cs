@@ -89,6 +89,14 @@ internal static partial class LayoutCheck
                 lines.Add(line);
             }
 
+            // The tour of where things are, over the screen with the windows apart (MainWindow.Tour.cs; the Windows
+            // app's check goes through it over a single window).
+            if (main is MainWindow player)
+            {
+                Doing("the tour");
+                lines.AddRange(await player.CheckTourAsync());
+            }
+
             lines.AddRange(await CheckSingleWindowAsync(main, visuals));
 
             // Off the player's top edge, so it isn't docked beside it: docked there, the visuals are

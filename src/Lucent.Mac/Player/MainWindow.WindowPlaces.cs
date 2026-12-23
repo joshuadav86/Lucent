@@ -96,7 +96,7 @@ public partial class MainWindow
     {
         var group = new List<Rect> { Placement.BoundsOf(this) };
         var rest = OwnedWindows
-            .Where(other => other.IsVisible && other.WindowState == WindowState.Normal && !(other == _visuals && _visuals.IsFullscreen))
+            .Where(other => other is not TourWindow && other.IsVisible && other.WindowState == WindowState.Normal && !(other == _visuals && _visuals.IsFullscreen))
             .Select(Placement.BoundsOf)
             .ToList();
         for (var i = 0; i < group.Count; i++)

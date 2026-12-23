@@ -40,6 +40,12 @@ public sealed class AppSettings
     /// </summary>
     public bool AddStarterMusic { get; set; }
 
+    /// <summary>
+    /// Whether the tour of where things are (<see cref="Lucent.Layout.Tour"/>) still has to open by itself. Only a
+    /// first start sets it, so people updating from an older Lucent aren't shown it; Options opens it for anyone.
+    /// </summary>
+    public bool ShowTour { get; set; }
+
     public LibrarySort LibrarySort { get; set; } = LibrarySort.Newest;
 
     /// <summary>
@@ -591,7 +597,7 @@ public sealed class AppSettings
             return new AppSettings { AutoResolutionOffered = true, AnalyzerLoudnessOffered = true };
         }
 
-        var fresh = new AppSettings { AddStarterMusic = true, AutoResolutionOffered = true, AnalyzerLoudnessOffered = true };
+        var fresh = new AppSettings { AddStarterMusic = true, ShowTour = true, AutoResolutionOffered = true, AnalyzerLoudnessOffered = true };
         fresh.OfferLibraryColumns();
         return fresh;
     }

@@ -625,6 +625,9 @@
                         <TextBlock Style="{StaticResource OptionHint}" Margin="2,0,0,10"
                                    Text="Enjoying Lucent? It's free, and tips keep it going. Something broken? Tell us." />
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Style="{StaticResource PillButton}" Content="Show the tour" Margin="0,0,8,0"
+                                    ToolTip="A welcome and five quick tips on where things are. Skip it whenever you like."
+                                    Click="OnShowTour" />
                             <Button Style="{StaticResource PillButton}" Content="🐞  Report a bug" Margin="0,0,8,0"
                                     ToolTip="Opens a bug report on GitHub with your Lucent version, Windows version, graphics card, and recent errors filled in. You can check it before sending."
                                     Click="OnReportBug" />
