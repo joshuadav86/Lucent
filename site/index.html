@@ -14,9 +14,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="img/lens-32.png">
 <link rel="apple-touch-icon" href="img/lens-180.png">
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&family=VT323&family=Barlow+Semi+Condensed:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="fonts/fonts.css">
 <style>
 html, body { margin: 0; }
 [hidden] { display: none !important; }
@@ -1853,22 +1851,18 @@ footer .credits a { text-decoration: underline; }
 <script>
 (() => {
   // Download counter: downloads.lucentaudio.net counts each download (people only, no IPs) and sends it on to the
-  // GitHub release file. Tag each button with where the visitor first came from, so the count can show sources.
-  let src = "direct";
-  try {
-    src = sessionStorage.getItem("lucent-src") || "";
-    if (!src) {
-      const tag = new URLSearchParams(location.search).get("utm_source");
-      let ref = "";
-      try { ref = document.referrer ? new URL(document.referrer).hostname : ""; } catch (e) {}
-      if (ref.endsWith("lucentaudio.net")) ref = "";
-      src = (tag || ref || "direct").toLowerCase().replace(/[^a-z0-9.\-_]/g, "").slice(0, 60) || "direct";
-      sessionStorage.setItem("lucent-src", src);
-    }
-  } catch (e) {}
+  // GitHub release file. Tag each button with where the visitor came from, so the count can show sources.
+  // Nothing is kept in the browser: the source is read from this page's address or the page that linked here,
+  // and the link to the Updates page carries it along (the Updates page hands it back the same way).
+  const q = new URLSearchParams(location.search);
+  let ref = "";
+  try { ref = document.referrer ? new URL(document.referrer).hostname : ""; } catch (e) {}
+  if (ref.endsWith("lucentaudio.net")) ref = "";
+  const src = (q.get("utm_source") || q.get("from") || ref || "direct").toLowerCase().replace(/[^a-z0-9.\-_]/g, "").slice(0, 60) || "direct";
   document.querySelectorAll('a[href^="https://downloads.lucentaudio.net/"]').forEach(a => {
     const u = new URL(a.href); u.searchParams.set("src", src); a.href = u.toString();
   });
+  if (src !== "direct") document.querySelectorAll('a[href="updates/"]').forEach(a => { a.href = "updates/?from=" + src; });
 })();
 </script>
 
