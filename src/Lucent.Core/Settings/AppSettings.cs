@@ -625,6 +625,7 @@ public sealed class AppSettings
         ["Plumage"] = "Tiddlywinks",
         ["Magnetosphere"] = "Hex Fault",
         ["Twin Plumes"] = "Phosphor Terraces",
+        ["Platonic Nest"] = "Jawbreaker",
         ["Windswept"] = "Glass Quills",
         ["Spiral Shell"] = "Filigree",
         ["Ink Flow"] = "Hatchwork",
