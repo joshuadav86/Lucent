@@ -2,7 +2,7 @@
 // A cluster of bismuth crystals turning in the dark. Each is a cube of rainbow-tarnished metal whose faces have been
 // left behind as square staircases going down into pits, the way real bismuth grows, and fresh stairs keep opening in
 // every pit and climbing to the rim. The crystals work like loudspeakers: on each beat the pits plunge and spring
-// back, bottom first, and the crystals step out of the cluster by turns; once a bar the stairs wind to and fro. Each
+// back, bottom first, and the crystals step out of the cluster by turns; the stairs wind to and fro in time. Each
 // crystal listens to its own part of the music and lights its stairs from the pit outwards, as far up as that part is
 // loud, and a square of colour runs up every staircase on the beat. A build-up draws the cluster tight and fills every
 // pit with light, and the drop throws it open.
@@ -77,10 +77,9 @@ static const float4 HcHalf[HcCrystals] =
     float4(0.23, 0.22, 0.24, 0.76)
 };
 
-static float HcSound;                   // how loud the music is just now, leaving the kick out
+static float HcSound;                   // how loud the music is just now, across all its parts
 static float HcSince;                   // 0..1 through the current beat, for the running square of light
 static float HcPush;                    // 0..1, swelling and settling on each beat, for the shapes
-static float HcFollow;                  // 1 while a beat is followed, 0 with none
 static float HcGather;                  // 0..1 through a build-up
 static float HcBurst;                   // rises and fades after a drop
 static float HcTurn;                    // turns the colours, a little every eight beats
@@ -140,10 +139,11 @@ float4 hcOpening(int k, float flow, float2 wide, float seed)
     return float4(middle - wide * (1.0 - x) + uneven.xy, middle + wide * (1.0 - x) + uneven.zw);
 }
 
-// How far the bottom of a pit is wound round against its rim: the stairs twist to and fro like a spring, once a bar.
+// How far the bottom of a pit is wound round against its rim: the stairs twist to and fro like a spring, once every four beats.
+// (The eased beat count never jumps, even when a beat followed by ear is lost or found again.)
 float hcWind(float seed)
 {
-    float swing = sin(2.0 * PI * (BarPhase + seed)) * HcFollow * (0.22 + 0.2 * Intensity);
+    float swing = sin(2.0 * PI * (BeatGlide * 0.25 + seed)) * (0.22 + 0.2 * Intensity);
     return swing + 0.12 * sin(Time * 0.6 + seed * 20.0) + 0.7 * HcBurst * (seed < 0.5 ? -1.0 : 1.0);
 }
 
@@ -470,9 +470,8 @@ float3 hcFlakes(float2 p, float spin)
 float3 Render(float2 uv, float2 p)
 {
     // The music.
-    HcSound = (hcPart(0.3) + hcPart(0.5) + hcPart(0.7)) / 3.0;
+    HcSound = (hcPart(0.1) + hcPart(0.3) + hcPart(0.5) + hcPart(0.7)) / 4.0;
     HcSince = SongMapped > 0.25 ? BeatPhase : saturate(-log(max(Beat, 0.004)) / 2.75);
-    HcFollow = saturate(SongMapped * 2.0);
     HcPush = smoothstep(0.3, 0.95, BeatSwell);
 
     // A drop heard live comes at half strength; count from its own full strength. Only a mapped song's build-up is
