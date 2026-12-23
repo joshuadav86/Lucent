@@ -1301,6 +1301,8 @@ footer .credits a { text-decoration: underline; }
     co: ["Cosmic", 8, [["gossamer","Gossamer"],["plexus","Plexus"],["bass-nebula","Bass Nebula"],["cosmic-jellyfish","Cosmic Jellyfish"],["black-hole","Black Hole"],["polar-night","Polar Night"]]]
   };
   const ALL = [["og",3],["cy",0],["co",5],["co",0],["pa",9],["ge",2],["rt",0],["cy",1],["ms",0],["ge",0],["og",0],["ka",1],["rt",3],["og",1],["pa",4],["ka",0],["rt",1],["co",4],["ge",3],["og",2],["ms",1],["pa",0],["co",3],["rt",2],["ge",1]];
+  /* Visuals with a 1280 x 720 clip (clips/<name>-big) for the large first tile, where the 640 x 360 one looks soft. */
+  const BIG = new Set(["chrome-taffy"]);
   const SHORT = { rt: "Ray traced", pa: "Particles", ge: "Geometric", mi: "Minimal", ka: "Kaleido", og: "Organic", fr: "Fractal", ms: "Music-shaped", cy: "Cyberpunk", co: "Cosmic" };
   const chips = document.getElementById("chips"), gallery = document.getElementById("gallery");
   const famBtn = (key, label, count) => {
@@ -1316,10 +1318,12 @@ footer .credits a { text-decoration: underline; }
   function showFam(key) {
     const items = key === "all" ? ALL.map(([f, i]) => [f, V[f][2][i]]) : V[key][2].map(x => [key, x]);
     clipWatch?.disconnect();
-    gallery.innerHTML = items.map(([f, [file, name]], i) =>
-      `<figure class="tile${i === 0 ? " big" : ""}" style="animation-delay:${Math.min(i, 12) * 30}ms">
-        ${reduce ? `<img src="img/${file}.jpg" alt="${name} visual" loading="lazy">` : clip(`clips/${file}`, `img/clips/${file}.jpg`, `${name} visual`)}
-        <figcaption>${name}<span>${SHORT[f]}</span></figcaption></figure>`).join("");
+    gallery.innerHTML = items.map(([f, [file, name]], i) => {
+      const big = i === 0 && BIG.has(file), art = big ? `clips/${file}-big` : `clips/${file}`;
+      return `<figure class="tile${i === 0 ? " big" : ""}" style="animation-delay:${Math.min(i, 12) * 30}ms">
+        ${reduce ? `<img src="img/${big ? art : file}.jpg" alt="${name} visual" loading="lazy">` : clip(art, `img/${art}.jpg`, `${name} visual`)}
+        <figcaption>${name}<span>${SHORT[f]}</span></figcaption></figure>`;
+    }).join("");
     if (clipWatch) watchClips(gallery);
   }
   showFam("all");
