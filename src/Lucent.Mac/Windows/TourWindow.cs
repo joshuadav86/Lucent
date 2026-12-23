@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
@@ -17,8 +18,9 @@ namespace Lucent.Mac.Windows;
 /// what each tip points at lit with a line round it, and shows the tip on a card beside it. It's a window of
 /// its own because the visuals are drawn in a Metal view inside the player's window, which nothing of the
 /// player's can be drawn over. The player says where the sheet goes and where each thing is, and is asked
-/// again a few times a second, so the sheet follows a window that moves or a panel that opens. Esc skips,
-/// and the arrow keys go back and on.
+/// again a few times a second, so the sheet follows a window that moves or a panel that opens. The sheet
+/// takes every click and key while it's up, what's lit included: the tour is looked at, then Lucent is used.
+/// Esc skips, and the arrow keys go back and on.
 /// </summary>
 public sealed class TourWindow : Window
 {
@@ -29,7 +31,8 @@ public sealed class TourWindow : Window
 
     private const double CardWidth = 400;
 
-    private readonly IReadOnlyList<TourStep> _steps;
+    private readonly Func<IReadOnlyList<TourStep>> _write;
+    private IReadOnlyList<TourStep> _steps;
     private readonly Func<Rect> _area;
     private readonly Func<TourSpot, Rect?> _find;
     private readonly Path _dim = new() { Fill = new SolidColorBrush(Color.FromArgb(0x99, 5, 5, 10)) };
@@ -48,18 +51,20 @@ public sealed class TourWindow : Window
     private int _index;
     private string _laid = "";
 
-    /// <param name="steps">The cards, the welcome first.</param>
+    /// <param name="steps">Writes the cards, the welcome first, for how Lucent is set up now.</param>
     /// <param name="area">Where the sheet goes: a rectangle of the screen, in the windows' units.</param>
     /// <param name="find">Where a thing a tip points at is on the screen, in the windows' units, or null while it isn't showing.</param>
-    public TourWindow(IReadOnlyList<TourStep> steps, Func<Rect> area, Func<TourSpot, Rect?> find)
+    public TourWindow(Func<IReadOnlyList<TourStep>> steps, Func<Rect> area, Func<TourSpot, Rect?> find)
     {
-        _steps = steps;
+        _write = steps;
+        _steps = steps();
         _area = area;
         _find = find;
 
         Title = "Lucent tour";
         SystemDecorations = SystemDecorations.None;
-        Background = Brushes.Transparent;
+        // All but clear, not clear, so the sheet takes the mouse over what's lit too, as it does on Windows.
+        Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
         TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent };
         CanResize = false;
         ShowInTaskbar = false;
@@ -100,7 +105,8 @@ public sealed class TourWindow : Window
         _layer.Children.Add(_card);
         Content = new Grid { Children = { _dim, _layer } };
 
-        KeyDown += OnKey;
+        // Before the card's buttons see them, so Enter and Space always go on, whichever button was last pressed.
+        AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
         {
             Show(0);
@@ -196,6 +202,8 @@ public sealed class TourWindow : Window
     /// <summary>Shows one of the cards: 0 is the welcome.</summary>
     public void Show(int index)
     {
+        // Written afresh for each card: a tip's words go by how Lucent is set up now, which a key or a menu can change.
+        _steps = _write();
         _index = Math.Clamp(index, 0, _steps.Count - 1);
         index = _index;
         var step = _steps[index];
@@ -247,7 +255,8 @@ public sealed class TourWindow : Window
 
         var found = _steps[_index].Spots.Select(_find).OfType<Rect>().ToList();
         // Laid out again only when something has moved: the sheet is asked about several times a second.
-        var now = $"{area}|{string.Join("|", found)}";
+        // The sheet's own place counts: macOS carries it along when the player's moved, and it has to come back.
+        var now = $"{area}|{string.Join("|", found)}|{(IsVisible ? Placement.BoundsOf(this).Position : default)}";
         if (now == _laid)
         {
             return;

@@ -17,8 +17,9 @@ namespace Lucent.Windows;
 /// what each tip points at lit with a line round it, and shows the tip on a card beside it. It's a window of
 /// its own because the visuals are drawn in a window of theirs inside the player's, which nothing of the
 /// player's can be drawn over. The player says where the sheet goes and where each thing is, and is asked
-/// again a few times a second, so the sheet follows a window that moves or a panel that opens. A click
-/// on what's lit goes through to it. Esc skips, and the arrow keys go back and on.
+/// again a few times a second, so the sheet follows a window that moves or a panel that opens. The sheet
+/// takes every click and key while it's up, what's lit included: the tour is looked at, then Lucent is used.
+/// Esc skips, and the arrow keys go back and on.
 /// </summary>
 public sealed class TourWindow : Window
 {
@@ -31,7 +32,8 @@ public sealed class TourWindow : Window
     private const uint SWP_NOZORDER = 0x0004;
     private const uint SWP_NOACTIVATE = 0x0010;
 
-    private readonly IReadOnlyList<TourStep> _steps;
+    private readonly Func<IReadOnlyList<TourStep>> _write;
+    private IReadOnlyList<TourStep> _steps;
     private readonly Func<Rect> _area;
     private readonly Func<TourSpot, Rect?> _find;
     private readonly Path _dim = new() { Fill = new SolidColorBrush(Color.FromArgb(0x99, 5, 5, 10)) };
@@ -51,12 +53,13 @@ public sealed class TourWindow : Window
     private string _laid = "";
 
     /// <param name="owner">The player, which the sheet stays over.</param>
-    /// <param name="steps">The cards, the welcome first.</param>
+    /// <param name="steps">Writes the cards, the welcome first, for how Lucent is set up now.</param>
     /// <param name="area">Where the sheet goes: a rectangle of the screen, in pixels.</param>
     /// <param name="find">Where a thing a tip points at is on the screen, in pixels, or null while it isn't showing.</param>
-    public TourWindow(Window owner, IReadOnlyList<TourStep> steps, Func<Rect> area, Func<TourSpot, Rect?> find)
+    public TourWindow(Window owner, Func<IReadOnlyList<TourStep>> steps, Func<Rect> area, Func<TourSpot, Rect?> find)
     {
-        _steps = steps;
+        _write = steps;
+        _steps = steps();
         _area = area;
         _find = find;
 
@@ -64,7 +67,9 @@ public sealed class TourWindow : Window
         Title = "Lucent tour";
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        // All but clear, not clear: a layered window's clear pixels let the mouse through to what's under them, and a
+        // window pressed through the sheet would come in front of it.
+        Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -202,6 +207,8 @@ public sealed class TourWindow : Window
     /// <summary>Shows one of the cards: 0 is the welcome.</summary>
     public void Show(int index)
     {
+        // Written afresh for each card: a tip's words go by how Lucent is set up now, which a key or a menu can change.
+        _steps = _write();
         _index = Math.Clamp(index, 0, _steps.Count - 1);
         index = _index;
         var step = _steps[index];

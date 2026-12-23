@@ -51,7 +51,7 @@ public partial class MainWindow
             WindowState = WindowState.Normal;
         }
 
-        var tour = new TourWindow(Tour.Steps(mac: true, SingleWindow.IsOn(), _visuals.IsVisible), TourArea, TourSpotPlace);
+        var tour = new TourWindow(() => Tour.Steps(mac: true, SingleWindow.IsOn(), _visuals.IsVisible), TourArea, TourSpotPlace);
         tour.Closed += (_, _) => _tour = null;
         tour.Ended += _ =>
         {

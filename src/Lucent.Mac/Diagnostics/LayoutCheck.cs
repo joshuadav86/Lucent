@@ -1239,7 +1239,7 @@ internal static partial class LayoutCheck
     /// say) is the player's too while it's open, but it's no part of the layout: it's left out here, and
     /// <see cref="NoteMessages"/> reports it.
     /// </summary>
-    private static IEnumerable<Window> WindowsOf(Window main) => main.OwnedWindows.Where(window => window is not MessageWindow);
+    private static IEnumerable<Window> WindowsOf(Window main) => main.OwnedWindows.Where(window => window is not MessageWindow and not TourWindow);
 
     // Lucent's message boxes seen open during the check, each with its line for the results. Read and written on the
     // UI thread only.

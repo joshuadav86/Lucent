@@ -197,8 +197,8 @@ public sealed class WindowSnapper
 
     public void Add(Window window)
     {
-        // The swap outline isn't one of the windows: nothing snaps to it or swaps with it.
-        if (_windows.Contains(window) || window is SwapHighlight)
+        // The swap outline and the tour's sheet aren't among the windows: nothing snaps to them or swaps with them.
+        if (_windows.Contains(window) || window is SwapHighlight or TourWindow)
         {
             return;
         }

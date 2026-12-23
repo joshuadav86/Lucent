@@ -18,7 +18,7 @@ public enum TourSpot
     /// <summary>Under the visuals: favorite, Auto, and full screen.</summary>
     VisualAuto,
 
-    /// <summary>The title bar of a panel (or window) that can be dragged onto another: the equalizer's when it's open.</summary>
+    /// <summary>The title bar of a panel (or window) that can be dragged onto another: the queue's, or the next one open that swaps.</summary>
     PanelTitle,
 
     /// <summary>A line between two panels of the single window, which drags.</summary>
