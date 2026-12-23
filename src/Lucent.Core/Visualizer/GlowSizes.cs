@@ -2,16 +2,16 @@ namespace Lucent.Visualizer;
 
 /// <summary>
 /// The sizes of the pictures the glow is made from: the bright parts of the picture at half its size, then
-/// half that, and so on down to a copy about 8 pixels tall (Engine.hlsl explains what each is for). Shared by
+/// half that, and so on down to a copy at most 16 pixels tall (Engine.hlsl explains what each is for). Shared by
 /// the Windows and Mac renderers so both make the same glow.
 /// </summary>
 public static class GlowSizes
 {
     /// <summary>
-    /// The smallest copy is no taller than this. One pixel of it is then an eighth of the picture's height,
-    /// which is as wide as the glow reaches (GlowWidest in Engine.hlsl).
+    /// The smallest copy is no taller than this. One pixel of it is then a sixteenth of the picture's height
+    /// or more, which is as wide as the glow reaches (GlowWidest in Engine.hlsl): a smaller copy would add nothing.
     /// </summary>
-    private const int SmallestHeight = 8;
+    private const int SmallestHeight = 16;
 
     /// <summary>
     /// The sizes for a picture this big, largest first. There are always at least two, since the glow is put

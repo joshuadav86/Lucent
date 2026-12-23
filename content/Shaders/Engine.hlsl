@@ -40,7 +40,7 @@ Texture2D NextFrame : register(t2);
 
 // The glow is made the way a camera lens makes it: the bright parts of the picture, blurred a little and blurred a
 // lot, added together. Blurring a lot is cheap on a small copy, so the apps draw the bright parts at half the
-// picture's size (PSGlow), then at half that, and half again, down to a copy about 8 pixels tall (PSGlowDown). Then
+// picture's size (PSGlow), then at half that, and half again, down to a copy at most 16 pixels tall (PSGlowDown). Then
 // they come back up, each size adding its share to the blurred, wider ones below it (PSGlowUp), and PSPresent adds
 // what arrives at the top to the picture.
 
