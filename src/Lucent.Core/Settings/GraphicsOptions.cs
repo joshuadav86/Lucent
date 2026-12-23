@@ -15,7 +15,7 @@ public enum RenderResolution
     /// <summary>About 3840 x 2160 pixels' worth.</summary>
     UltraHd,
 
-    /// <summary>The visual area's own size, or fewer pixels while a visual can't keep up with the screen.</summary>
+    /// <summary>The visual area's own size, fewer pixels while a visual can't keep up with the screen, or more while the graphics card has time to spare.</summary>
     Auto,
 }
 
@@ -62,7 +62,7 @@ public enum TransitionSpeed
 /// <summary>What each option means to the renderer.</summary>
 public static class GraphicsOptions
 {
-    /// <summary>Pixels to draw, or 0 to match the window (Automatic draws fewer while a visual can't keep up).</summary>
+    /// <summary>Pixels to draw, or 0 to match the window (Automatic draws fewer while a visual can't keep up, and more while there's time to spare).</summary>
     public static int Pixels(RenderResolution resolution) => resolution switch
     {
         RenderResolution.FullHd => 1920 * 1080,

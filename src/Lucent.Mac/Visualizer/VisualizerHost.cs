@@ -185,7 +185,7 @@ public sealed class VisualizerHost : Border, IDisposable
         }
     }
 
-    /// <summary>With <see cref="TargetPixels"/> at 0, draw visuals that can't keep up at fewer pixels until they can.</summary>
+    /// <summary>With <see cref="TargetPixels"/> at 0, draw visuals that can't keep up at fewer pixels until they can, and ones drawn with time to spare at more.</summary>
     public bool AutoResolution
     {
         get => _autoResolution;

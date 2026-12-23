@@ -285,7 +285,7 @@
                         </UniformGrid>
                     </Border>
                     <TextBlock Theme="{StaticResource OptionHint}"
-                               Text="Auto draws at your window's size, and at fewer pixels while a visual can't keep up, so it stays smooth. Above your window's own size, visuals are drawn bigger and shrunk to fit: smoother and more detailed, but more work for the graphics chip." />
+                               Text="Auto draws at your window's size, at fewer pixels while a visual can't keep up, so it stays smooth, and in the Smoothest power mode at more when there's time to spare. Above your window's own size, visuals are drawn bigger and shrunk to fit: smoother and more detailed, but more work for the graphics chip." />
 
                     <TextBlock Theme="{StaticResource OptionLabel}" Text="Detail" />
                     <Border Theme="{StaticResource SegmentBar}">

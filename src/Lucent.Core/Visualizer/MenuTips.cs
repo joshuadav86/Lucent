@@ -44,7 +44,7 @@ public static class MenuTips
 
     public const string SkipRecent = "Auto leaves the visuals shown most recently alone, so one doesn't come back soon after it played.";
 
-    public const string Resolution = "How many pixels visuals are drawn at. Automatic matches the window and draws fewer while a visual can't keep up, so it stays smooth. Higher is sharper but more work for the graphics card.";
+    public const string Resolution = "How many pixels visuals are drawn at. Automatic matches the window and draws fewer while a visual can't keep up, so it stays smooth. In the Smoothest power mode it also draws more than the window has when the graphics card has time to spare, for smoother edges. Higher is sharper but more work for the graphics card.";
 
     public const string Detail = "Finer detail in the 3D and fractal visuals. Higher is more work for the graphics card.";
 
