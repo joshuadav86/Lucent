@@ -2,6 +2,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Lucent.Settings;
 using Velopack;
 using Velopack.Sources;
 
@@ -39,6 +40,9 @@ public sealed partial class AppUpdater
     private static readonly string BuildCommitFile =
         $"commit-osx-{(RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64")}.txt";
     private static readonly string[] OtherChangesFiles = ["website-changes.txt", "windows-changes.txt"];
+
+    // Also on each release: the visuals each change took out and what replaced them, so what's new can name them.
+    private const string ReplacedVisualsFile = "replaced-visuals.txt";
 
     // Stable releases only, and every release: the "Latest build" release is a pre-release, so
     // following it means including pre-releases. Velopack never moves to an older version, so someone
@@ -330,9 +334,9 @@ public sealed partial class AppUpdater
     }
 
     /// <summary>
-    /// What's new in the downloaded build since this one: the title of each change merged in between,
-    /// newest first, leaving out changes only to the website or to the other platform's app. Empty when
-    /// there's nothing downloaded, or GitHub can't say.
+    /// What's new in the downloaded build since this one: the title of each change merged in between
+    /// and the visuals it replaced (<see cref="UpdateNotes"/>), newest first, leaving out changes only to
+    /// the website or to the other platform's app. Empty when there's nothing downloaded, or GitHub can't say.
     /// </summary>
     public async Task<IReadOnlyList<string>> WhatsNewAsync()
     {
@@ -352,11 +356,14 @@ public sealed partial class AppUpdater
             response.EnsureSuccessStatusCode();
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
             var notThisApp = await OtherChangesAsync(_downloadedRelease).ConfigureAwait(false);
+            var replaced = UpdateNotes.ReadReplacedVisuals(_downloadedRelease is { } release
+                ? await ReleaseFileAsync(release, ReplacedVisualsFile).ConfigureAwait(false)
+                : null);
             var changes = json.RootElement.GetProperty("commits").EnumerateArray()
-                .Where(entry => !notThisApp.Contains(entry.GetProperty("sha").GetString() ?? ""))
-                .Select(entry => entry.GetProperty("commit").GetProperty("message").GetString() ?? "")
-                .Select(ChangeTitle)
-                .OfType<string>()
+                .Select(entry => (Commit: entry.GetProperty("sha").GetString() ?? "",
+                    Title: ChangeTitle(entry.GetProperty("commit").GetProperty("message").GetString() ?? "")))
+                .Where(change => change.Title is not null && !notThisApp.Contains(change.Commit))
+                .Select(change => UpdateNotes.Describe(change.Title!, replaced[change.Commit]))
                 .Reverse()
                 .Distinct()
                 .ToList();

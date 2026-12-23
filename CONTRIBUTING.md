@@ -21,6 +21,15 @@ Please don't send AI-generated refactors or feature overhauls nobody asked for. 
 - **Make sure it builds.** CI builds both apps and checks the shaders on every pull request, and it has to pass before anything merges.
 - **Credit what isn't yours.** Presets, skins, and other art need their author's permission or an open licence, credited in the folder's `CREDITS.md`.
 
+## Pull request titles
+
+A pull request's title is what people read under **What's new** when Lucent updates, so it has to make sense to someone who has only used the app. Say what is different now, and be specific:
+
+- **Name the thing and say what it is.** "The Plumage visual is replaced by Tiddlywinks, boxes that keep splitting", not "Tiddlywinks replaces Plumage".
+- **Name both sides of a swap or a rename**, the old and the new.
+- **Say where a change is and what it does for people.** "The queue window can search for a song, artist, or album", not "Queue improvements".
+- **When there are too many to name**, give the number and the kind of thing. Replaced visuals are then listed under the title by name on their own, as long as each one is in `ReplacedVisuals` in [`AppSettings.cs`](src/Lucent.Core/Settings/AppSettings.cs).
+
 Where the code lives is in [`docs/LAYOUT.md`](docs/LAYOUT.md), and what each feature does is in [`docs/specs`](docs/specs).
 
 By contributing, you agree your work is released under the [MIT License](LICENSE).
