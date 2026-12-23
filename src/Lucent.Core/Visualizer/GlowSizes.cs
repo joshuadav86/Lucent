@@ -28,6 +28,19 @@ public static class GlowSizes
         return sizes;
     }
 
+    /// <summary>
+    /// The sizes for the picture the last pass shows: the window's size when the visual is drawn above it and
+    /// shrunk (the glow is made after the shrink), otherwise the size it's drawn at.
+    /// </summary>
+    public static IReadOnlyList<(int Width, int Height)> ForShown(int drawnWidth, int drawnHeight, int windowWidth, int windowHeight) =>
+        drawnWidth > windowWidth ? For(windowWidth, windowHeight) : For(drawnWidth, drawnHeight);
+
+    /// <summary>
+    /// False when none of the glow would show, so it needn't be made: Glow is Off, or a classic preset is
+    /// shown as it was made. The two are the engine's BloomStrength and PlainOutput inputs.
+    /// </summary>
+    public static bool Wanted(float bloomStrength, float plainOutput) => bloomStrength > 0f && plainOutput < 1f;
+
     /// <summary>Half, rounded up, so an odd size loses nothing off its edge.</summary>
     private static int Half(int size) => Math.Max(1, (size + 1) / 2);
 }

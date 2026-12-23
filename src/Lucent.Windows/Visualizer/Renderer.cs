@@ -14,8 +14,9 @@ namespace Lucent.Visualizer;
 /// <summary>
 /// Draws the visualizer with Direct3D 11 on its own thread. Each frame the current preset reads
 /// the previous frame (feedback) and draws on top of it. When drawing above window resolution the
-/// result is shrunk to the window (supersampling), then it's bloomed and tone-mapped onto the
-/// window, in HDR on HDR screens. Visuals compile in the background (and are cached on disk),
+/// result is shrunk to the window (supersampling). Then the glow is made from its bright parts in a
+/// few small passes, and the last pass adds it and tone-maps the picture onto the window, in HDR on
+/// HDR screens. Visuals compile in the background (and are cached on disk),
 /// so the first one appears straight away. Particle visuals also move hundreds of thousands of
 /// particles with a compute shader each frame and draw them as glowing dots before their own pass.
 /// It can also draw without a window, one frame at a time, for recording a video (Renderer.Offscreen.cs).
@@ -877,7 +878,7 @@ public sealed partial class Renderer : IDisposable
     /// </summary>
     private ID3D11ShaderResourceView DrawGlow(RenderTarget picture)
     {
-        if (_constants[14] <= 0f || _constants[23] >= 1f)
+        if (!GlowSizes.Wanted(bloomStrength: _constants[14], plainOutput: _constants[23]))
         {
             return _glowUp[0].ShaderResource;
         }
@@ -1534,8 +1535,7 @@ public sealed partial class Renderer : IDisposable
             _windowTarget = new RenderTarget(device, _context, _windowWidth, _windowHeight);
         }
 
-        // The glow is made from the picture as it's shown: the window's size when drawing above it.
-        var sizes = width > _windowWidth ? GlowSizes.For(_windowWidth, _windowHeight) : GlowSizes.For(width, height);
+        var sizes = GlowSizes.ForShown(width, height, _windowWidth, _windowHeight);
         _glowDown = sizes.Select(size => new RenderTarget(device, _context, size.Width, size.Height)).ToArray();
         _glowUp = sizes.SkipLast(1).Select(size => new RenderTarget(device, _context, size.Width, size.Height)).ToArray();
         _particleLayer = new RenderTarget(device, _context, width, height);

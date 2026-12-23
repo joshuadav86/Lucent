@@ -14,8 +14,9 @@ namespace Lucent.Mac.Visuals;
 /// The Mac version of the Windows app's Renderer: the same passes, with Metal in place of
 /// Direct3D 11. Each frame the current visual reads the previous frame (feedback) and draws on top
 /// of it; mid-change, the old and new visuals both draw and the engine's blend shader mixes them.
-/// Above window resolution the result is shrunk to the window (supersampling), then it's bloomed
-/// and tone-mapped onto the output. Particle visuals move their particles with a compute shader and
+/// Above window resolution the result is shrunk to the window (supersampling). Then the glow is made
+/// from its bright parts in a few small passes, and the last pass adds it and tone-maps the picture
+/// onto the output. Particle visuals move their particles with a compute shader and
 /// draw them as glowing dots into a layer before their own pass. Winamp AVS presets draw on the CPU
 /// (<see cref="AvsVisual"/>); their picture is uploaded each frame and shown by Shaders/AvsDisplay.hlsl
 /// as if it were a visual of Lucent's own. Visuals compile in the background,
@@ -760,7 +761,7 @@ public sealed partial class VisualEngine : IDisposable
     /// </summary>
     private MTLTexture DrawGlow(MTLCommandBuffer commands, MTLTexture audio, RenderTarget picture)
     {
-        if (_constants[14] <= 0f || _constants[23] >= 1f)
+        if (!GlowSizes.Wanted(bloomStrength: _constants[14], plainOutput: _constants[23]))
         {
             return _glowUp[0].Texture;
         }
@@ -1345,8 +1346,7 @@ public sealed partial class VisualEngine : IDisposable
             _windowTarget = new RenderTarget(_device, commands, _windowWidth, _windowHeight);
         }
 
-        // The glow is made from the picture as it's shown: the window's size when drawing above it.
-        var sizes = width > _windowWidth ? GlowSizes.For(_windowWidth, _windowHeight) : GlowSizes.For(width, height);
+        var sizes = GlowSizes.ForShown(width, height, _windowWidth, _windowHeight);
         _glowDown = sizes.Select(size => new RenderTarget(_device, commands, size.Width, size.Height)).ToArray();
         _glowUp = sizes.SkipLast(1).Select(size => new RenderTarget(_device, commands, size.Width, size.Height)).ToArray();
         _particleLayer = new RenderTarget(_device, commands, width, height);
@@ -1569,7 +1569,7 @@ public sealed partial class VisualEngine : IDisposable
         }
     }
 
-    /// <summary>A texture the visuals draw into and read back from (feedback, transitions, supersampling, particles).</summary>
+    /// <summary>A texture the visuals draw into and read back from (feedback, transitions, supersampling, particles, glow).</summary>
     private sealed class RenderTarget : IDisposable
     {
         public RenderTarget(MTLDevice device, MTLCommandBuffer commands, int width, int height)
