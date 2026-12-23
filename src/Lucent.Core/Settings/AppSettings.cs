@@ -647,10 +647,11 @@ public sealed class AppSettings
         ["Ember Terraces"] = "Phosphor Terraces",
         ["Sakura Storm"] = "Flourish",
         ["Cardioid Loom"] = "Lidar Street",
+        ["Lens Garden"] = "Spinel",
         ["Bead Curtain"] = "Chrome Taffy",
         ["Motion Blur"] = "Arcology",
         ["Rainy Window"] = "Polar Night",
-        ["Lens Garden"] = "Spinel",
+        ["Cathedral Light"] = "Cairn",
         ["Winamp Classic Spectrum"] = "Classic Spectrum",
         ["Winamp Classic Oscilloscope"] = "Classic Oscilloscope",
     };

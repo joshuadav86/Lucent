@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       # site/ links the downloads to the "Latest build". Once there's a stable release (see release.yml,
@@ -43,5 +43,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      # GitHub sometimes can't find the artifact a second after the step above uploaded it, and the deploy
+      # fails with "No artifacts named github-pages". Re-running the job afterwards doesn't help (it uploads
+      # a second artifact with the same name), so wait and try once more here. If that fails too, so does the run.
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before trying again
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 45
+      - id: retry
+        name: Try the deploy once more
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
