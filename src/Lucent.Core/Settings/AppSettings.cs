@@ -651,6 +651,7 @@ public sealed class AppSettings
         ["Bead Curtain"] = "Chrome Taffy",
         ["Motion Blur"] = "Arcology",
         ["Rainy Window"] = "Polar Night",
+        ["Cathedral Light"] = "Cairn",
         ["Winamp Classic Spectrum"] = "Classic Spectrum",
         ["Winamp Classic Oscilloscope"] = "Classic Oscilloscope",
     };

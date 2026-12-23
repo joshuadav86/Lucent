@@ -234,6 +234,8 @@ section.band { padding-block: clamp(80px, 9vw, 132px); overflow-x: clip; border-
 .tile img, .tile video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: #000; border-radius: var(--r); }
 .tile.big { grid-column: span 2; grid-row: span 2; }
 .tile.big img, .tile.big video { aspect-ratio: auto; flex: 1 1 0; min-height: 0; height: 100%; }
+/* With only three tiles nothing sits in the second row to give the large one its height, so it keeps its own shape. */
+.gallery:not(:has(.tile:nth-child(4))) .tile.big :is(img, video) { aspect-ratio: 16 / 9; flex: none; height: auto; }
 .tile figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 15px; font-weight: 500; }
 .tile figcaption span { font-size: 14px; font-weight: 400; color: var(--muted); white-space: nowrap; }
 @keyframes tileIn { from { opacity: .3; transform: translateY(8px); } }
@@ -1289,7 +1291,7 @@ footer .credits a { text-decoration: underline; }
 
   /* ---------- visuals gallery ---------- */
   const V = {
-    rt: ["Ray traced", 28, [["nautilus","Nautilus"],["obsidian","Obsidian"],["chain-mail","Chain Mail"],["ferrofluid","Ferrofluid"],["cathedral-light","Cathedral Light"],["crystal-organ","Crystal Organ"],["cloud-sea","Cloud Sea"],["chrome-equalizer","Chrome Equalizer"],["forest-light","Forest Light"],["disco-ball","Disco Ball"]]],
+    rt: ["Ray traced", 28, [["nautilus","Nautilus"],["obsidian","Obsidian"],["chain-mail","Chain Mail"],["ferrofluid","Ferrofluid"],["cairn","Cairn"],["crystal-organ","Crystal Organ"],["cloud-sea","Cloud Sea"],["chrome-equalizer","Chrome Equalizer"],["forest-light","Forest Light"],["disco-ball","Disco Ball"]]],
     pa: ["Particles", 47, [["flourish","Flourish"],["phoenix-rising","Phoenix Rising"],["galaxy-collision","Galaxy Collision"],["volcanic-eruption","Volcanic Eruption"],["strange-attractors","Strange Attractors"],["solar-flare","Solar Flare"],["ember-storm","Ember Storm"],["knot-stream","Knot Stream"],["dyson-swarm","Dyson Swarm"],["murmuration","Murmuration"],["buddhabrot","Buddhabrot"],["physarum","Physarum"],["riemann-sphere","Riemann Sphere"]]],
     ge: ["Geometric", 26, [["kusudama","Kusudama"],["guilloche","Guilloche"],["polyhedra-waltz","Polyhedra Waltz"],["quasicrystal","Quasicrystal"],["girih-tiles","Girih Tiles"],["voronoi-glass","Voronoi Glass"],["hex-pulse","Hex Pulse"],["spirograph","Spirograph"]]],
     mi: ["Minimal", 15, [["enso","Enso"],["eclipse","Eclipse"],["harmonograph","Harmonograph"]]],
@@ -1301,6 +1303,8 @@ footer .credits a { text-decoration: underline; }
     co: ["Cosmic", 8, [["gossamer","Gossamer"],["plexus","Plexus"],["bass-nebula","Bass Nebula"],["cosmic-jellyfish","Cosmic Jellyfish"],["black-hole","Black Hole"],["polar-night","Polar Night"]]]
   };
   const ALL = [["og",3],["cy",0],["co",5],["co",0],["pa",9],["ge",2],["rt",0],["cy",1],["ms",0],["ge",0],["og",0],["ka",1],["rt",3],["og",1],["pa",4],["ka",0],["rt",1],["co",4],["ge",3],["og",2],["ms",1],["pa",0],["co",3],["rt",2],["ge",1]];
+  /* Visuals with a 1280 x 720 clip (clips/<name>-big) for the large first tile, where the 640 x 360 one looks soft. */
+  const BIG = new Set(["chrome-taffy", "nautilus", "flourish", "kusudama", "enso", "eightfold", "ribbon-candy", "mandelbulb-bloom", "pulsar-ridges", "hex-fault", "gossamer"]);
   const SHORT = { rt: "Ray traced", pa: "Particles", ge: "Geometric", mi: "Minimal", ka: "Kaleido", og: "Organic", fr: "Fractal", ms: "Music-shaped", cy: "Cyberpunk", co: "Cosmic" };
   const chips = document.getElementById("chips"), gallery = document.getElementById("gallery");
   const famBtn = (key, label, count) => {
@@ -1316,10 +1320,12 @@ footer .credits a { text-decoration: underline; }
   function showFam(key) {
     const items = key === "all" ? ALL.map(([f, i]) => [f, V[f][2][i]]) : V[key][2].map(x => [key, x]);
     clipWatch?.disconnect();
-    gallery.innerHTML = items.map(([f, [file, name]], i) =>
-      `<figure class="tile${i === 0 ? " big" : ""}" style="animation-delay:${Math.min(i, 12) * 30}ms">
-        ${reduce ? `<img src="img/${file}.jpg" alt="${name} visual" loading="lazy">` : clip(`clips/${file}`, `img/clips/${file}.jpg`, `${name} visual`)}
-        <figcaption>${name}<span>${SHORT[f]}</span></figcaption></figure>`).join("");
+    gallery.innerHTML = items.map(([f, [file, name]], i) => {
+      const big = i === 0 && BIG.has(file), art = big ? `clips/${file}-big` : `clips/${file}`;
+      return `<figure class="tile${i === 0 ? " big" : ""}" style="animation-delay:${Math.min(i, 12) * 30}ms">
+        ${reduce ? `<img src="img/${big ? art : file}.jpg" alt="${name} visual" loading="lazy">` : clip(art, `img/${art}.jpg`, `${name} visual`)}
+        <figcaption>${name}<span>${SHORT[f]}</span></figcaption></figure>`;
+    }).join("");
     if (clipWatch) watchClips(gallery);
   }
   showFam("all");
