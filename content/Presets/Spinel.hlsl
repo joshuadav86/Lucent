@@ -216,7 +216,7 @@ float3 Render(float2 uv, float2 p)
     // The music.
     SpSound = (spPart(0.1) + spPart(0.3) + spPart(0.5) + spPart(0.7)) / 4.0;
     float since = SongMapped > 0.25 ? BeatPhase : saturate(-log(max(Beat, 0.004)) / 2.75);
-    SpShell = 3.2 * since;
+    SpShell = 0.4 + 3.0 * since;
     SpShellLight = smoothstep(0.0, 0.12, since) * (1.0 - since);
 
     // At the drop the knot lets go over a third of a second, flies open, and slowly settles. A drop heard live
@@ -289,7 +289,7 @@ float3 Render(float2 uv, float2 p)
         float step_ = clamp(near * 0.85, 0.6 * wide, 0.22 * max(surfacePrecision(), 1.0));
         float r = length(q);
         float shell = (r - SpShell) / 0.38;
-        float lit = 1.0 + 3.2 * SpShellLight * exp(-shell * shell);
+        float lit = 1.0 + 2.8 * SpShellLight * smoothstep(0.0, 1.2, r) * exp(-shell * shell);
         float fade = saturate((SpBound - r) * 1.2);
         light += spTint(r) * (burn * lit * fade * step_ * 0.0115);
         s += step_;
@@ -297,7 +297,9 @@ float3 Render(float2 uv, float2 p)
             break;
     }
 
-    float3 colour = light;
+    // Where the light piles up it keeps its colour instead of burning out to white.
+    lightAtEdge /= 1.0 + 0.23 * max(lightAtEdge.r, max(lightAtEdge.g, lightAtEdge.b));
+    float3 colour = light / (1.0 + 0.23 * max(light.r, max(light.g, light.b)));
     if (hit > 0.5)
         colour += spFace(origin + d * s, d);
     else
