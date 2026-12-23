@@ -78,8 +78,19 @@ public sealed partial class VisualEngine : IDisposable
     private MTLFunction _presentFunction;
     private MTLRenderPipelineState _blendPipeline;
     private MTLRenderPipelineState _downsamplePipeline;
+    private MTLRenderPipelineState _glowPipeline;
+    private MTLRenderPipelineState _glowDownPipeline;
+    private MTLRenderPipelineState _glowUpPipeline;
     private MTLSamplerState _sampler;
     private RenderTarget? _windowTarget;
+
+    /// <summary>
+    /// The glow's pictures (see Engine.hlsl): the picture's bright parts at half its size and smaller
+    /// (<see cref="_glowDown"/>), and the glow put together on the way back up (<see cref="_glowUp"/>, which
+    /// has no smallest one). Sized by <see cref="GlowSizes"/>.
+    /// </summary>
+    private RenderTarget[] _glowDown = [];
+    private RenderTarget[] _glowUp = [];
     private RenderTarget? _particleLayer;
     private volatile bool _stopCompiling;
     // Set once the compile threads have started, so a visual that's picked can start compiling straight away.
@@ -386,6 +397,9 @@ public sealed partial class VisualEngine : IDisposable
         _presentFunction = LoadFunction(_files.Engine("PSPresent"), "engine_present", _engineLibraries);
         _blendPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSBlend"), "engine_blend", _engineLibraries), FeedbackFormat, additive: false);
         _downsamplePipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSDownsample"), "engine_downsample", _engineLibraries), FeedbackFormat, additive: false);
+        _glowPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSGlow"), "engine_glow", _engineLibraries), FeedbackFormat, additive: false);
+        _glowDownPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSGlowDown"), "engine_glow_down", _engineLibraries), FeedbackFormat, additive: false);
+        _glowUpPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSGlowUp"), "engine_glow_up", _engineLibraries), FeedbackFormat, additive: false);
     }
 
     /// <summary>
@@ -729,10 +743,43 @@ public sealed partial class VisualEngine : IDisposable
             shown = _windowTarget;
         }
 
-        // Pass 3: bloom and tone-map the result onto the output.
-        DrawPass(commands, audio, output, _windowWidth, _windowHeight, PresentPipelineFor(output.PixelFormat), shown.Texture, null, null);
+        // Pass 3: the glow, made from the picture's bright parts.
+        var glow = DrawGlow(commands, audio, shown);
+
+        // Pass 4: add the glow and tone-map the result onto the output.
+        DrawPass(commands, audio, output, _windowWidth, _windowHeight, PresentPipelineFor(output.PixelFormat), shown.Texture, glow, null);
         _current = 1 - _current;
         return commands;
+    }
+
+    /// <summary>
+    /// Makes the glow for the picture about to be shown and returns it. When nothing would show of it (Glow is
+    /// Off, or a classic preset is shown as it was made) it isn't made, which costs nothing, and the last one
+    /// (or black) is returned for the last pass to read and not use. Engine.hlsl explains the steps: the
+    /// bright parts at half size, smaller and smaller copies, then back up adding each.
+    /// </summary>
+    private MTLTexture DrawGlow(MTLCommandBuffer commands, MTLTexture audio, RenderTarget picture)
+    {
+        if (_constants[14] <= 0f || _constants[23] >= 1f)
+        {
+            return _glowUp[0].Texture;
+        }
+
+        for (var i = 0; i < _glowDown.Length; i++)
+        {
+            DrawPass(commands, audio, _glowDown[i].Texture, _glowDown[i].Width, _glowDown[i].Height,
+                i == 0 ? _glowPipeline : _glowDownPipeline, i == 0 ? picture.Texture : _glowDown[i - 1].Texture, null, null);
+        }
+
+        var wider = _glowDown[^1].Texture;
+        for (var i = _glowUp.Length - 1; i >= 0; i--)
+        {
+            DrawPass(commands, audio, _glowUp[i].Texture, _glowUp[i].Width, _glowUp[i].Height, _glowUpPipeline,
+                _glowDown[i].Texture, wider, null);
+            wider = _glowUp[i].Texture;
+        }
+
+        return wider;
     }
 
     private void DrawPreset(MTLCommandBuffer commands, MTLTexture audio, RenderTarget destination, RenderTarget source, int presetIndex)
@@ -1298,6 +1345,10 @@ public sealed partial class VisualEngine : IDisposable
             _windowTarget = new RenderTarget(_device, commands, _windowWidth, _windowHeight);
         }
 
+        // The glow is made from the picture as it's shown: the window's size when drawing above it.
+        var sizes = width > _windowWidth ? GlowSizes.For(_windowWidth, _windowHeight) : GlowSizes.For(width, height);
+        _glowDown = sizes.Select(size => new RenderTarget(_device, commands, size.Width, size.Height)).ToArray();
+        _glowUp = sizes.SkipLast(1).Select(size => new RenderTarget(_device, commands, size.Width, size.Height)).ToArray();
         _particleLayer = new RenderTarget(_device, commands, width, height);
         _renderWidth = width;
         _renderHeight = height;
@@ -1315,6 +1366,13 @@ public sealed partial class VisualEngine : IDisposable
 
         _windowTarget?.Dispose();
         _windowTarget = null;
+        foreach (var target in _glowDown.Concat(_glowUp))
+        {
+            target.Dispose();
+        }
+
+        _glowDown = [];
+        _glowUp = [];
         _particleLayer?.Dispose();
         _particleLayer = null;
     }
@@ -1406,6 +1464,9 @@ public sealed partial class VisualEngine : IDisposable
         _presentFunction.Dispose();
         _blendPipeline.Dispose();
         _downsamplePipeline.Dispose();
+        _glowPipeline.Dispose();
+        _glowDownPipeline.Dispose();
+        _glowUpPipeline.Dispose();
         _vertexFunction.Dispose();
         _spriteFunction.Dispose();
         foreach (var library in _engineLibraries)
@@ -1520,7 +1581,13 @@ public sealed partial class VisualEngine : IDisposable
 
             // Start black: the first frame reads it as the "previous" picture.
             EndPass(BeginPass(commands, Texture, clear: true));
+            Width = width;
+            Height = height;
         }
+
+        public int Width { get; }
+
+        public int Height { get; }
 
         public MTLTexture Texture { get; }
 

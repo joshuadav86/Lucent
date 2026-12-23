@@ -34,6 +34,112 @@ float4 PSDownsample(VSOut input) : SV_Target
     return float4(total / (taps * taps), 1.0);
 }
 
+// A second picture for the pass being drawn. Blending two presets, it's the new preset's picture (PSBlend); making
+// the glow, it's the next smaller copy (PSGlowUp); putting the result on the screen, it's the finished glow.
+Texture2D NextFrame : register(t2);
+
+// The glow is made the way a camera lens makes it: the bright parts of the picture, blurred a little and blurred a
+// lot, added together. Blurring a lot is cheap on a small copy, so the apps draw the bright parts at half the
+// picture's size (PSGlow), then at half that, and half again, down to a copy about 8 pixels tall (PSGlowDown). Then
+// they come back up, each size adding its share to the blurred, wider ones below it (PSGlowUp), and PSPresent adds
+// what arrives at the top to the picture.
+
+// How wide the glow reaches, as log2 of a share of the picture's height: from about 0.1% (the rim round a bright
+// line) to about 6% (a faint haze). Shares of the height, not pixels, so the glow looks the same in a small window
+// and on a 4K screen. The smallest copy the apps make (GlowSizes) must be at least as coarse as the widest.
+static const float GlowTightest = -10.0;
+static const float GlowWidest = -4.0;
+
+// How much of the glow has been added by every size up to this one: most of it is close to the bright line, and it
+// thins to nothing at the widest.
+float glowSoFar(float size)
+{
+    float left = 1.0 - saturate((size - GlowTightest) / (GlowWidest - GlowTightest));
+    return 1.0 - left * left;
+}
+
+// One size's share of the glow: a picture this many pixels tall, whose pixels are each that share of the height.
+float glowShare(float height)
+{
+    float size = -log2(height);
+    return glowSoFar(size) - glowSoFar(size - 1.0);
+}
+
+float2 sizeOf(Texture2D picture)
+{
+    uint width, height;
+    picture.GetDimensions(width, height);
+    return float2(width, height);
+}
+
+// What glows: the parts of the picture brighter than 0.6, at half its size, each pixel the average of the four
+// under it. The four are read one by one, so a bright line one pixel wide glows as much as it should, rather than
+// being averaged with the dark beside it before the 0.6 comes off. A single wildly bright pixel is held to 8 and a
+// broken one (not a number) to nothing, as either would otherwise flood the whole picture through the small copies.
+float4 PSGlow(VSOut input) : SV_Target
+{
+    int2 first = int2(input.position.xy) * 2;
+    int2 last = int2(sizeOf(PreviousFrame)) - 1;  // a picture an odd number of pixels across ends half way through one of these
+    float3 total = 0.0;
+    for (int i = 0; i < 4; i++)
+    {
+        float3 over = PreviousFrame.Load(int3(min(first + int2(i & 1, i >> 1), last), 0)).rgb - 0.6;
+        total += over > 0.0 ? min(over, 8.0) : 0.0;
+    }
+
+    return float4(total * 0.25, 0.0);
+}
+
+// The next smaller copy: half the size of the one it reads. Each pixel takes in the four by four above it, the
+// middle ones counting three times the outer ones, so a bright dot that moves slides smoothly from one pixel of the
+// small copy to the next instead of jumping. Places are worked out in whole pixels, so the copies stay lined up
+// with the picture even where a size is odd and its half is rounded up.
+float4 PSGlowDown(VSOut input) : SV_Target
+{
+    float2 texel = 1.0 / sizeOf(PreviousFrame);
+    float2 middle = floor(input.position.xy) * 2.0 + 1.0;  // in pixels of the copy being read: the corner where four meet
+    float3 total = 0.0;
+    for (int i = 0; i < 4; i++)
+    {
+        total += previous((middle + (float2(i & 1, i >> 1) * 2.0 - 1.0) * 0.75) * texel);
+    }
+
+    return float4(total * 0.25, 0.0);
+}
+
+// Coming back up: this size's share of the glow, plus the blurred wider glow from the smaller copy (NextFrame). The
+// smallest copy hasn't had its own share taken yet (PSGlowDown marks its pictures with 0, this pass with 1), so it's
+// taken here.
+float4 PSGlowUp(VSOut input) : SV_Target
+{
+    float2 smaller = sizeOf(NextFrame);
+    float2 middle = input.position.xy * 0.5;  // this pixel's middle, in pixels of the smaller copy
+    float4 wider = 0.0;
+    for (int i = 0; i < 4; i++)
+    {
+        wider += NextFrame.SampleLevel(LinearClamp, (middle + float2(i & 1, i >> 1) - 0.5) / smaller, 0);
+    }
+
+    wider *= 0.25;
+    float3 below = wider.rgb * lerp(glowShare(smaller.y), 1.0, wider.a);
+    return float4(PreviousFrame.Load(int3(input.position.xy, 0)).rgb * glowShare(sizeOf(PreviousFrame).y) + below, 1.0);
+}
+
+// The finished glow at a point of the picture, smoothed up from half size. In a small window the tightest sizes
+// don't exist (nothing is as small as 0.1% of its height), so the others are scaled up to make the same total.
+float3 glowAt(float2 uv)
+{
+    float2 size = sizeOf(NextFrame);
+    float2 middle = uv * sizeOf(PreviousFrame) * 0.5;  // in pixels of the glow: two of the picture's each way
+    float3 total = 0.0;
+    for (int i = 0; i < 4; i++)
+    {
+        total += NextFrame.SampleLevel(LinearClamp, (middle + float2(i & 1, i >> 1) - 0.5) / size, 0).rgb;
+    }
+
+    return total * 0.25 / max(1.0 - glowSoFar(-log2(size.y) - 1.0), 0.05);
+}
+
 // Filmic tone-mapping: deep blacks, punchy midtones, highlights that roll off.
 float3 toneMap(float3 colour)
 {
@@ -134,15 +240,8 @@ float4 PSPresent(VSOut input) : SV_Target
     colour = max(colour + (colour - neighbours) * sharpen, 0.0);
     colour = lerp(colour, intoLucentLight(saturate(colour)), saturate(ClassicLift));
 
-    // Bloom only the brightest parts, so highlights glow but dark areas stay crisp and black.
-    float3 bloom = 0.0;
-    for (int i = 0; i < 12; i++)
-    {
-        float angle = i * (2.0 * PI / 12.0);
-        float2 offset = float2(cos(angle), sin(angle)) * pixel * 6.0;
-        bloom += max(previous(uv + offset) - 0.6, 0.0) + max(previous(uv + offset * 2.5) - 0.6, 0.0);
-    }
-    colour += bloom / 24.0 * 0.6 * BloomStrength * lucentLook;
+    // Glow from only the brightest parts, so highlights glow but dark areas stay crisp and black.
+    colour += glowAt(uv) * 0.6 * BloomStrength * lucentLook;
 
     // The drop lands brighter, settling over a second or two.
     colour *= 1.0 + 0.35 * drop;
@@ -173,7 +272,6 @@ float4 PSPresent(VSOut input) : SV_Target
 // While switching presets, the old preset's output is in PreviousFrame and the
 // new one's in NextFrame. Styles 0-3 reveal the new one with a moving pattern;
 // styles 4-7 morph one into the other by warping both pictures as they blend.
-Texture2D NextFrame : register(t2);
 
 float3 fromFrame(float2 uv)
 {

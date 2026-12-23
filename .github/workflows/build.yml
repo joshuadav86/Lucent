@@ -256,6 +256,9 @@ jobs:
           if (-not (Test-Shader "Engine" $engine "PSPresent" "ps_5_0")) { $failed = $true }
           if (-not (Test-Shader "Engine" $engine "PSBlend" "ps_5_0")) { $failed = $true }
           if (-not (Test-Shader "Engine" $engine "PSDownsample" "ps_5_0")) { $failed = $true }
+          if (-not (Test-Shader "Engine" $engine "PSGlow" "ps_5_0")) { $failed = $true }
+          if (-not (Test-Shader "Engine" $engine "PSGlowDown" "ps_5_0")) { $failed = $true }
+          if (-not (Test-Shader "Engine" $engine "PSGlowUp" "ps_5_0")) { $failed = $true }
           $particles = Get-Content "$root/Shaders/Particles.hlsli" -Raw
           $particleMain = Get-Content "$root/Shaders/ParticleMain.hlsli" -Raw
           if (-not (Test-Shader "Particles" ($common + "`n" + $particles) "PSSprite" "ps_5_0")) { $failed = $true }
