@@ -1078,6 +1078,8 @@ jobs:
           echo "$GITHUB_SHA" > "mac-release/commit-$RID.txt"
           # Replacing this Mac's files zeroes their download counts, so send them to the private dashboard first.
           tools/ci/send-download-counts.sh "(mac|osx)-${RID#osx-}"
+          # GitHub refuses an empty file, so a change list with nothing in it stays off.
+          find mac-release -name '*.txt' -empty -delete
           for attempt in $(seq 1 60); do
             if gh release view latest -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 &&
                gh release upload latest mac-release/* -R "$GITHUB_REPOSITORY" --clobber; then
