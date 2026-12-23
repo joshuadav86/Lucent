@@ -79,7 +79,7 @@ public partial class MainWindow
         var group = new List<Rect> { player };
         var rest = Application.Current.Windows.Cast<Window>()
             .Where(other => other != this && other.Owner == this && other.IsVisible && other.WindowState == WindowState.Normal
-                && !(other == _visuals && _visuals.IsFullscreen))
+                && !(other == _visuals && _visuals.IsFullscreen) && ScreenArea.SameUnits(this, other))
             .Select(Bounds)
             .ToList();
         for (var i = 0; i < group.Count; i++)

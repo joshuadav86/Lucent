@@ -32,7 +32,7 @@ Direct3D 11. HLSL compiles as it loads (`Visualizer/Renderer.cs`, `ShaderCache.c
 
 ## Mac
 
-Metal. The HLSL is translated to Metal when the app is built (`tools/MetalShaders`, needs DXC), and by DXC at run time for your own visuals (`Visuals/`). Video recording reads frames back into AVFoundation.
+Metal, at the screen's real pixels (`Visuals/MetalView.cs` sizes the drawable by the window's scaling, and again when the window moves to a screen with another). The HLSL is translated to Metal when the app is built (`tools/MetalShaders`, needs DXC), and by DXC at run time for your own visuals (`Visuals/`). Video recording reads frames back into AVFoundation.
 
 ## Parity gaps
 

@@ -148,7 +148,7 @@ public partial class MainWindow
         var screenArea = new TileRect(screen.Left, screen.Top, screen.Width, screen.Height);
         var place = _settings.SingleWindowPlace is { Width: > 0, Height: > 0 } saved
             ? SingleWindowLayout.OnScreen(new TileRect(saved.Left, saved.Top, saved.Width, saved.Height), screenArea)
-            : SingleWindowLayout.Around(shown.Select(entry => new TileRect(entry.Window.Left, entry.Window.Top,
+            : SingleWindowLayout.Around(shown.Where(entry => ScreenArea.SameUnits(this, entry.Window)).Select(entry => new TileRect(entry.Window.Left, entry.Window.Top,
                 SizeOf(entry.Window).Width, SizeOf(entry.Window).Height)).ToList(), screenArea);
 
         // The frame: the player's title bar across the top, and the panels under it, the player's own among them.

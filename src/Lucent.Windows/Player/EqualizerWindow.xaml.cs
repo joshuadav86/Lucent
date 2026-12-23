@@ -439,7 +439,7 @@ public partial class EqualizerWindow : Window
     }
 
     // Enough of the title bar has to be on a screen to drag the window back.
-    private static bool IsOnScreen(double left, double top) => ScreenArea.IsOnScreen(TitleBarAt(left, top), 60, 36);
+    private static bool IsOnScreen(double left, double top) => ScreenArea.IsOnScreen(TitleBarAt(left, top), 60, 35.5);
 
     /// <summary>The stretch of the title bar that some of has to be in reach, for a window whose top left is there.</summary>
     private static Rect TitleBarAt(double left, double top) => new(left, top + 4, 180, 36);

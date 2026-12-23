@@ -78,6 +78,13 @@ public static class ScreenArea
         return handle != IntPtr.Zero && GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(handle)) == perMonitor;
     }
 
+    /// <summary>
+    /// False for two windows on screens at different scalings: their places are in different units, so one can't
+    /// be measured against the other (and they aren't side by side, or not wholly). True on one scaling, always.
+    /// </summary>
+    public static bool SameUnits(Window window, Window other) =>
+        ScaleOf(window) is var scale && ScaleOf(other) is var otherScale && (scale <= 0 || otherScale <= 0 || ScreenScales.Same(scale, otherScale));
+
     /// <summary>Every screen: its pixels on the desktop and its scaling.</summary>
     public static IReadOnlyList<ScaledScreen> Screens()
     {
@@ -232,22 +239,20 @@ public static class ScreenArea
     /// <summary>
     /// Carries the saved window places over from the Lucent that was drawn at the main screen's scaling on every
     /// screen, once: on a PC whose screens differ in scaling, a place on a screen that isn't at the main screen's
-    /// was in units that Lucent no longer has. Sizes stay as they are.
+    /// was in units that Lucent no longer has. Sizes stay as they are. It waits for a start with screens that do
+    /// differ (a laptop away from its second screen has nothing to tell the places by), and places saved since,
+    /// which say their scaling, are left alone then.
     /// </summary>
     public static void CarryOver(AppSettings settings)
     {
-        if (settings.WindowPlacesPerScreen)
+        var screens = Screens();
+        var shared = GetDpiForSystem() / 96.0;
+        if (settings.WindowPlacesPerScreen || !ScreenScales.Differ(screens) || shared <= 0)
         {
             return;
         }
 
         settings.WindowPlacesPerScreen = true;
-        var screens = Screens();
-        var shared = GetDpiForSystem() / 96.0;
-        if (!ScreenScales.Differ(screens) || shared <= 0)
-        {
-            return;
-        }
 
         void Carry(WindowBounds? place)
         {

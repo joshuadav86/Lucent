@@ -434,7 +434,7 @@ public partial class MainWindow : Window
 
         var free = TiledWindows().Select(entry => entry.Window).Where(window => window != this && !column.Contains(window)
             && window.WindowState == WindowState.Normal && !WindowLocks.IsLocked(window) && !(window == _visuals && _visuals.IsFullscreen)
-            && window.ResizeMode is (ResizeMode.CanResize or ResizeMode.CanResizeWithGrip)).ToList();
+            && window.ResizeMode is (ResizeMode.CanResize or ResizeMode.CanResizeWithGrip) && ScreenArea.SameUnits(this, window)).ToList();
         var ended = free.Where(window => Math.Abs(window.Top + SizeOf(window).Height - was) < 2).ToList();
         var stacks = new List<(List<Window> Stack, List<double> Heights)>();
         foreach (var last in ended)
@@ -502,7 +502,7 @@ public partial class MainWindow : Window
     {
         // The shown ones first: a closed queue keeps the place it had, which another window may have taken since.
         var candidates = new Window?[] { EqualizerWindow.Current, _queue, _libraryWindow, _visuals, ArtworkWindow.Current, AnalyzerWindow.Current, VideoWindow.Current }
-            .OfType<Window>().OrderBy(window => window.IsVisible ? 0 : 1).ToList();
+            .OfType<Window>().Where(window => ScreenArea.SameUnits(this, window)).OrderBy(window => window.IsVisible ? 0 : 1).ToList();
         var column = new List<Window>();
         // The artwork, the analyzer and the video only when they're no wider than the player (docked under it): one that
         // runs on under the windows beside the player isn't the column's to move, or it would be moved over them.
@@ -796,7 +796,7 @@ public partial class MainWindow : Window
         var group = new List<Window> { this };
         var others = Application.Current.Windows.Cast<Window>()
             .Where(other => other != this && other.Owner == this && other.IsVisible && other.WindowState == WindowState.Normal
-                && !(other == _visuals && _visuals.IsFullscreen) && !WindowLocks.IsLocked(other))
+                && !(other == _visuals && _visuals.IsFullscreen) && !WindowLocks.IsLocked(other) && ScreenArea.SameUnits(this, other))
             .ToList();
         static Rect Bounds(Window window) => new(window.Left, window.Top, window.ActualWidth, window.ActualHeight);
         for (var i = 0; i < group.Count; i++)
@@ -843,7 +843,7 @@ public partial class MainWindow : Window
         var area = ScreenArea.Of(this);
         var shown = Application.Current.Windows.Cast<Window>()
             .Where(other => other != window && !moving.Contains(other) && other.IsVisible && other.WindowState == WindowState.Normal
-                && (other == this || other.Owner == this) && !(other == _visuals && _visuals.IsFullscreen))
+                && (other == this || other.Owner == this) && !(other == _visuals && _visuals.IsFullscreen) && ScreenArea.SameUnits(this, other))
             .Select(other => new Rect(other.Left, other.Top, other.ActualWidth, other.ActualHeight))
             .ToList();
 

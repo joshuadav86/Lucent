@@ -162,6 +162,8 @@ public static class SavedLayouts
         {
             moved.Left += after.Left - before.Left;
             moved.Top += after.Top - before.Top;
+            // On the player's screen now, wherever it was: measured as the player's place is.
+            moved.Scale = after.Scale;
         }
 
         return moved;

@@ -127,7 +127,8 @@ public partial class MainWindow
     private (List<(Window Window, DockedWindow Docked)> Block, List<TileRect> Apart) BlockNow(IReadOnlyCollection<Window> without, Window? leaving = null)
     {
         var shown = TiledWindows()
-            .Where(entry => entry.Window != this && entry.Window != leaving && !without.Contains(entry.Window) && !FillsScreen(entry.Window))
+            .Where(entry => entry.Window != this && entry.Window != leaving && !without.Contains(entry.Window) && !FillsScreen(entry.Window)
+                && ScreenArea.SameUnits(this, entry.Window))
             .ToList();
         if (leaving is not null)
         {
