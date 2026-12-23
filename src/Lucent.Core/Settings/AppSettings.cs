@@ -648,6 +648,7 @@ public sealed class AppSettings
         ["Ember Terraces"] = "Phosphor Terraces",
         ["Sakura Storm"] = "Flourish",
         ["Cardioid Loom"] = "Lidar Street",
+        ["Lens Garden"] = "Spinel",
         ["Bead Curtain"] = "Chrome Taffy",
         ["Motion Blur"] = "Arcology",
         ["Rainy Window"] = "Polar Night",
