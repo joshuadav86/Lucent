@@ -3,8 +3,8 @@
 // re-forming: a ring, a crown, a butterfly, a cage, a ball. Every gem burns at its edges, ice blue in the
 // middle of the swarm and through violet to hot pink at the rim. The gems nearest the heart glow with the bass
 // and the outermost with the treble, a shell of light runs out through the swarm on every beat, and the whole
-// swarm sways once a bar. A build-up draws it into a tight bright knot and the drop throws it wide open. The
-// colours turn every eight beats. No gem ever touches another: one that drifts up to a mirror shrinks away to
+// swarm swells and bends with it. A build-up draws it into a tight bright knot and the drop throws it wide open.
+// The colours turn every eight beats. No gem ever touches another: one that drifts up to a mirror shrinks away to
 // nothing there, and grows again on the other side.
 // Family: Ray traced
 // Tags: 3D, Colourful, Geometric, Symmetry
@@ -86,18 +86,16 @@ float3x3 spRotation(float3 angles)
 // Sets the mirrors and hangs the gems among them. Three still mirrors make eight wings of one, and two more,
 // turning, make four of each gem within a wing. A gem can only be as big as the room it has: half-way to the
 // next gem, or up to the nearest mirror that any of its four images comes near, so none ever touches another.
-void spPlace(float follow)
+void spPlace()
 {
-    float bar = follow * sin(2.0 * PI * BarPhase);
-    float beat = follow * sin(2.0 * PI * BeatPhase);
-    float open = (1.0 - 0.38 * SpGather) * (1.0 + 0.15 * SpBurst) * (1.0 + 0.015 * beat);
+    float open = (1.0 - 0.38 * SpGather) * (1.0 + 0.15 * SpBurst) * (1.0 + 0.045 * BeatSwell);
     float t = Time;
 
-    SpTurn = spRotation(float3(0.13 * t, 0.17 * t + 0.06 * bar, 0.4 * sin(0.11 * t)));
+    SpTurn = spRotation(float3(0.13 * t, 0.17 * t + 0.05 * BeatSwell, 0.4 * sin(0.11 * t)));
     float3 rest = 1.02 + 0.32 * float3(sin(0.13 * t), sin(0.17 * t + 2.0), sin(0.11 * t + 4.0));
     SpShift = open * rest;
     SpExtent = length(rest) + 1.15;
-    SpSpin = spRotation(float3(0.5 + 0.31 * t, 0.43 * t, 0.12 * bar));
+    SpSpin = spRotation(float3(0.5 + 0.31 * t, 0.43 * t, 0.15 * BeatSwell));
 
     // The gems lie along a bending arc, well clear of the two turning mirrors.
     float room[SpGems];
@@ -106,7 +104,7 @@ void spPlace(float follow)
     for (int k = 0; k < SpGems; k++)
     {
         float u = k / (SpGems - 1.0);
-        float around = 0.8 + 0.9 * sin(0.11 * t) + u * (1.1 + 1.1 * sin(0.083 * t + 1.0)) + 0.06 * bar;
+        float around = 0.8 + 0.9 * sin(0.11 * t) + u * (1.1 + 1.1 * sin(0.083 * t + 1.0)) + 0.09 * BeatSwell;
         float reach = 0.3 + 0.85 * u;
         float3 q = float3(reach * cos(around), 0.85 * sin(0.097 * t + 2.3 * u), reach * sin(around));
         q.xz = sqrt(q.xz * q.xz + 0.04);
@@ -217,7 +215,6 @@ float3 Render(float2 uv, float2 p)
 {
     // The music.
     SpSound = (spPart(0.1) + spPart(0.3) + spPart(0.5) + spPart(0.7)) / 4.0;
-    float follow = saturate(SongMapped * 2.0);
     float since = SongMapped > 0.25 ? BeatPhase : saturate(-log(max(Beat, 0.004)) / 2.75);
     SpShell = 3.2 * since;
     SpShellLight = smoothstep(0.0, 0.12, since) * (1.0 - since);
@@ -241,7 +238,7 @@ float3 Render(float2 uv, float2 p)
     SpBody = lerp(body0, body1, mix);
     SpRim = lerp(rim0, rim1, mix);
 
-    spPlace(follow);
+    spPlace();
 
     // The swarm turns slowly in front of a still camera.
     float3x3 view = spRotation(float3(0.45 * sin(0.07 * Time), 0.1 * Time, 0.0));
