@@ -651,6 +651,7 @@ public sealed class AppSettings
         ["Motion Blur"] = "Arcology",
         ["Rainy Window"] = "Polar Night",
         ["Hall of Mirrors"] = "Hopper Crystals",
+        ["Cathedral Light"] = "Cairn",
         ["Winamp Classic Spectrum"] = "Classic Spectrum",
         ["Winamp Classic Oscilloscope"] = "Classic Oscilloscope",
     };
