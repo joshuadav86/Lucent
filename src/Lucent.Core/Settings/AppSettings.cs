@@ -657,6 +657,7 @@ public sealed class AppSettings
         ["Sakura Storm"] = "Flourish",
         ["Cardioid Loom"] = "Lidar Street",
         ["Lens Garden"] = "Spinel",
+        ["Aether Flow"] = "Gulf Stream",
         ["Bead Curtain"] = "Chrome Taffy",
         ["Motion Blur"] = "Arcology",
         ["Rainy Window"] = "Polar Night",
