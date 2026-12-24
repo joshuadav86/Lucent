@@ -213,7 +213,6 @@ float4 PSPresent(VSOut input) : SV_Target
     float tension = buildUp * buildUp * (3.0 - 2.0 * buildUp);
 
     float2 uv = songMotion(input.uv, buildUp, drop);
-    float2 pixel = RenderScale / Resolution;            // one screen pixel, in uv units
     float2 texel = max(RenderScale, 1.0) / Resolution;  // one pixel of the image being shown
     float3 colour = previous(uv);
 
@@ -267,7 +266,14 @@ float4 PSPresent(VSOut input) : SV_Target
 
     if (HdrOutput < 0.5)
     {
-        return float4(display, 1.0);
+        // A normal screen has 256 levels of each colour, and a slow fade into black crosses only a few of
+        // them, which shows as stripes. Up to half a level of noise, different in every pixel and every
+        // frame, turns each stripe's edge into a fine grain the eye reads as the smooth fade. A colour that
+        // sits exactly on a level is never moved off it, so black stays black. A classic preset shown plain
+        // is left exactly as it draws itself.
+        float2 spot = input.position.xy + 5.588238 * fmod(FrameCount, 64.0);
+        float grain = frac(52.9829189 * frac(dot(spot, float2(0.06711056, 0.00583715)))) - 0.5;
+        return float4(display + grain * (DitherOutput * lucentLook / 255.0), 1.0);
     }
 
     // HDR screens: the same picture at the screen's normal white, but the brightest parts of the

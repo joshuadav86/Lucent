@@ -69,6 +69,7 @@ cbuffer Params : register(b0)
     float CaptionAge;          // seconds since the names last changed, so new ones can be brought in
 
     float DrawsOverLastFrame;  // 1 for a visual that calls previous(), 0 for one that draws each frame afresh (used by the engine)
+    float DitherOutput;        // 1 when the picture goes to a screen with 256 levels a colour, which needs its fades broken up (used by the engine)
 };
 
 Texture2D PreviousFrame : register(t0);
