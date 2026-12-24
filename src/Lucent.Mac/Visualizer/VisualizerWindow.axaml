@@ -15,19 +15,21 @@
             <!-- Title bar -->
             <Grid x:Name="TitleBar" Grid.Row="0" Height="34" ColumnDefinitions="*,Auto,Auto" Background="{DynamicResource TitleBarBrush}"
                   w:Chrome.IsCaption="True" DoubleTapped="OnTitleBarDoubleTapped">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                    <Grid Width="20" Height="20" VerticalAlignment="Center">
+                <!-- A grid, not a row that lets its text run as wide as it likes: the message gets only the room that's
+                     left, and trims with an ellipsis instead of running under the frame rate and the buttons. -->
+                <Grid Grid.Column="0" ColumnDefinitions="Auto,Auto,*" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center">
                         <Path Theme="{StaticResource LineIcon}" Data="{StaticResource VisualsScreenIcon}"
                               Stroke="{DynamicResource MutedTextBrush}" HorizontalAlignment="Left" VerticalAlignment="Top" />
                         <Path Data="{StaticResource VisualsSparkIcon}" Fill="{DynamicResource AccentBrush}"
                               HorizontalAlignment="Left" VerticalAlignment="Top" />
                     </Grid>
-                    <TextBlock Text="VISUALS" Margin="8,0,0,0" FontSize="11" FontWeight="SemiBold"
+                    <TextBlock Grid.Column="1" Text="VISUALS" Margin="8,0,0,0" FontSize="11" FontWeight="SemiBold"
                                Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
-                    <TextBlock x:Name="VisualizerStatus" Margin="16,0,0,0" FontSize="11" MaxWidth="460"
-                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                    <TextBlock x:Name="VisualizerStatus" Grid.Column="2" Margin="16,0,0,0" FontSize="11" MaxWidth="460"
+                               TextTrimming="CharacterEllipsis" HorizontalAlignment="Left" VerticalAlignment="Center"
                                Foreground="#E0A84F" />
-                </StackPanel>
+                </Grid>
                 <!-- Frame rate readout, shown when "Show frame rate" is on in Options. It lives up here, not in the
                      visuals bar, so a narrow window never squeezes it out. -->
                 <TextBlock x:Name="FrameRateText" Grid.Column="1" Text="– fps" Margin="12,0,10,0" FontSize="11"
