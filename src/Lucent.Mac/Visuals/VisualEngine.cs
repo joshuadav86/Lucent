@@ -33,7 +33,7 @@ public sealed partial class VisualEngine : IDisposable
 {
     /// <summary>The visuals' own pictures: half-float, so glow and HDR have room above white.</summary>
     internal const MTLPixelFormat FeedbackFormat = MTLPixelFormat.RGBA16Float;
-    // 49 used (CaptionAge is the last, see Common.hlsli), rounded up to whole 16-byte registers, as on Windows.
+    // 50 used (DrawsOverLastFrame is the last, see Common.hlsli), rounded up to whole 16-byte registers, as on Windows.
     private const int ConstantCount = 52;
     private const int ParticleStride = 64;
     private const int MaxParticleCount = 4 * 1024 * 1024;
@@ -711,6 +711,7 @@ public sealed partial class VisualEngine : IDisposable
         _constants[19] = _frameCount++;
         _constants[23] = LookAmount(AvsVisual.ShownPlain, progress);
         _constants[24] = LookAmount(MilkDropLook.BringsIntoLight, progress);
+        _constants[49] = LookAmount(source => source.DrawsOverLastFrame, progress);
         _constants[25] = moment.BeatPhase;
         _constants[26] = moment.BarPhase;
         _constants[27] = moment.Intensity;

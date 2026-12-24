@@ -67,6 +67,8 @@ cbuffer Params : register(b0)
     float CaptionTitleLength;  // how many letters the song's title has
     float CaptionArtistLength; // how many letters the artist's name has
     float CaptionAge;          // seconds since the names last changed, so new ones can be brought in
+
+    float DrawsOverLastFrame;  // 1 for a visual that calls previous(), 0 for one that draws each frame afresh (used by the engine)
 };
 
 Texture2D PreviousFrame : register(t0);
