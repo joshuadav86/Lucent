@@ -84,7 +84,7 @@ public partial class MainWindow
         {
             _settings.WindowsBeforeFullScreen[name] = new WindowBounds
             {
-                Left = window.Left, Top = window.Top, Width = SizeOf(window).Width, Height = SizeOf(window).Height,
+                Left = window.Left, Top = window.Top, Width = SizeOf(window).Width, Height = SizeOf(window).Height, Scale = ScreenArea.ScaleOf(window),
             };
         }
 
@@ -111,8 +111,7 @@ public partial class MainWindow
             KeepPlayerWidth();
             if (_settings.WindowsBeforeFullScreen.TryGetValue("Player", out var before) && !WindowLocks.Holds(this))
             {
-                Left = before.Left;
-                Top = before.Top;
+                ScreenArea.MoveTo(this, before);
             }
 
             ArrangeAroundPlayer(_settings.FullScreenStyle);
@@ -233,8 +232,7 @@ public partial class MainWindow
             if (tile.FixedSize)
             {
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.Left = place.Left;
-                window.Top = place.Top;
+                ScreenArea.MoveTo(window, place.Left, place.Top);
             }
             else
             {

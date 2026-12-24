@@ -134,7 +134,10 @@ public partial class MainWindow
             }
             else
             {
-                layout.Windows[key] = new WindowBounds { Left = window.Left, Top = window.Top, Width = SizeOf(window).Width, Height = SizeOf(window).Height };
+                layout.Windows[key] = new WindowBounds
+                {
+                    Left = window.Left, Top = window.Top, Width = SizeOf(window).Width, Height = SizeOf(window).Height, Scale = ScreenArea.ScaleOf(window),
+                };
             }
         }
 
@@ -185,8 +188,7 @@ public partial class MainWindow
         if (places.TryGetValue("Player", out var player))
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Left = player.Left;
-            Top = player.Top;
+            ScreenArea.MoveTo(this, player);
         }
 
         foreach (var tool in ToolWindows)
@@ -236,12 +238,11 @@ public partial class MainWindow
             if (SizesItself(window))
             {
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.Left = place.Left;
-                window.Top = place.Top;
+                ScreenArea.MoveTo(window, place);
             }
             else
             {
-                Place(window, place.Left, place.Top, place.Width, place.Height);
+                Place(window, place);
             }
         }
 
@@ -303,12 +304,27 @@ public partial class MainWindow
         static Rect RectOf(WindowBounds place) => new(place.Left, place.Top, place.Width, place.Height);
         var area = ScreenArea.Of(this);
         var screen = new TileRect(area.Left, area.Top, area.Width, area.Height);
-        if (layout.Windows.TryGetValue("Player", out var player) && (!IsOnScreen(RectOf(player)) || !SavedLayouts.PlayerOn(layout.Windows, screen)))
+        // The numbers alone don't say it's this screen, where another screen at another scaling has the same ones in its units.
+        var here = ScreenArea.ScaleOf(this);
+        bool OnPlayersScreen(WindowBounds place)
         {
-            return SavedLayouts.MovedOnto(layout.Windows, screen);
+            var scale = ScreenArea.ScaleFor(RectOf(place), place.Scale, this);
+            return SavedLayouts.PlayerOn(layout.Windows, screen) && (scale <= 0 || ScreenScales.Same(scale, here));
         }
 
-        return layout.Windows.Where(entry => IsOnScreen(RectOf(entry.Value)))
+        if (layout.Windows.TryGetValue("Player", out var player) && (!IsOnScreen(RectOf(player), player.Scale) || !OnPlayersScreen(player)))
+        {
+            // Moved onto this screen, the places are in its units from here on.
+            var moved = SavedLayouts.MovedOnto(layout.Windows, screen);
+            foreach (var place in moved.Values)
+            {
+                place.Scale = here;
+            }
+
+            return moved;
+        }
+
+        return layout.Windows.Where(entry => IsOnScreen(RectOf(entry.Value), entry.Value.Scale))
             .ToDictionary(entry => entry.Key, entry => SavedLayouts.Copy(entry.Value));
     }
 }

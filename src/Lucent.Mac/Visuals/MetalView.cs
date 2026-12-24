@@ -110,6 +110,33 @@ public sealed class MetalView : NativeControlHost
         _view = IntPtr.Zero;
     }
 
+    private TopLevel? _scaledBy;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        // A window moved to a screen with another scaling (from a Retina screen to a plain one, say) keeps its
+        // size in points, so nothing else says the picture now needs more or fewer pixels.
+        _scaledBy = TopLevel.GetTopLevel(this);
+        if (_scaledBy is not null)
+        {
+            _scaledBy.ScalingChanged += OnScalingChanged;
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (_scaledBy is not null)
+        {
+            _scaledBy.ScalingChanged -= OnScalingChanged;
+            _scaledBy = null;
+        }
+
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnScalingChanged(object? sender, EventArgs e) => UpdateSize();
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);

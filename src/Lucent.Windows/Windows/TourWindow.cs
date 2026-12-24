@@ -265,8 +265,16 @@ public sealed class TourWindow : Window
             return;
         }
 
+        var scaleBefore = VisualTreeHelper.GetDpi(this).DpiScaleX;
         SetWindowPos(handle, IntPtr.Zero, (int)Math.Round(area.X), (int)Math.Round(area.Y), (int)Math.Round(area.Width), (int)Math.Round(area.Height),
             SWP_NOZORDER | SWP_NOACTIVATE);
+        if (VisualTreeHelper.GetDpi(this).DpiScaleX != scaleBefore)
+        {
+            // It landed on a screen with other scaling, and was resized for it on the way: back to the pixels asked for.
+            SetWindowPos(handle, IntPtr.Zero, (int)Math.Round(area.X), (int)Math.Round(area.Y), (int)Math.Round(area.Width), (int)Math.Round(area.Height),
+                SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
         // In the sheet's own units from here on: the screen it's on now says how many pixels each is.
         var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         var width = area.Width / scale;

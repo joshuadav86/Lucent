@@ -430,8 +430,7 @@ public partial class EqualizerWindow : Window
         if (Eq.WindowLeft is { } left && Eq.WindowTop is { } top && IsOnScreen(left, top))
         {
             WindowStartupLocation = WindowStartupLocation.Manual;
-            Left = left;
-            Top = top;
+            ScreenArea.MoveTo(this, left, top, ScreenArea.ScaleFor(TitleBarAt(left, top), 0, this));
         }
         else
         {
@@ -440,11 +439,10 @@ public partial class EqualizerWindow : Window
     }
 
     // Enough of the title bar has to be on a screen to drag the window back.
-    private static bool IsOnScreen(double left, double top) =>
-        left + 120 > SystemParameters.VirtualScreenLeft
-        && left < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 60
-        && top >= SystemParameters.VirtualScreenTop - 4
-        && top < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 40;
+    private static bool IsOnScreen(double left, double top) => ScreenArea.IsOnScreen(TitleBarAt(left, top), 60, 35.5);
+
+    /// <summary>The stretch of the title bar that some of has to be in reach, for a window whose top left is there.</summary>
+    private static Rect TitleBarAt(double left, double top) => new(left, top + 4, 180, 36);
 
     private void RememberPosition()
     {

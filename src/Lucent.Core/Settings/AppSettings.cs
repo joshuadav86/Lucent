@@ -231,6 +231,13 @@ public sealed class AppSettings
     public Dictionary<string, WindowBounds> Windows { get; set; } = new();
 
     /// <summary>
+    /// On Windows: the saved window places are in each screen's own units (<see cref="Layout.ScreenScales"/>). Lucent
+    /// used to be drawn at the main screen's scaling everywhere and stretched on the others; places it saved on a
+    /// screen with another scaling are carried over once, the first time this Lucent starts, and this says it's done.
+    /// </summary>
+    public bool WindowPlacesPerScreen { get; set; }
+
+    /// <summary>
     /// The windows locked in place, by the same names: they can't be moved or resized, don't move with
     /// the player, and stay where they are when the windows are docked or laid out again.
     /// </summary>
@@ -631,6 +638,7 @@ public sealed class AppSettings
         ["Plumage"] = "Tiddlywinks",
         ["Magnetosphere"] = "Hex Fault",
         ["Twin Plumes"] = "Phosphor Terraces",
+        ["Platonic Nest"] = "Jawbreaker",
         ["Windswept"] = "Glass Quills",
         ["Spiral Shell"] = "Filigree",
         ["Ink Flow"] = "Hatchwork",
@@ -866,4 +874,11 @@ public sealed class WindowBounds
     /// block, wherever that is by then.
     /// </summary>
     public bool ByHand { get; set; }
+
+    /// <summary>
+    /// The scaling of the screen it was on (1.75 at 175%), on Windows, where each screen has its own units when
+    /// their scalings differ: the same Left and Top can then be a spot on two screens, and this says which
+    /// (<see cref="Layout.ScreenScales"/>). Zero when it isn't known. The Mac has one set of units for every screen.
+    /// </summary>
+    public double Scale { get; set; }
 }

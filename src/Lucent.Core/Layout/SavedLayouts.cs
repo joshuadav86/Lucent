@@ -125,6 +125,7 @@ public static class SavedLayouts
     public static WindowBounds Copy(WindowBounds bounds) => new()
     {
         Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height, Docked = bounds.Docked, ByHand = bounds.ByHand,
+        Scale = bounds.Scale,
     };
 
     /// <summary>
@@ -161,6 +162,8 @@ public static class SavedLayouts
         {
             moved.Left += after.Left - before.Left;
             moved.Top += after.Top - before.Top;
+            // On the player's screen now, wherever it was: measured as the player's place is.
+            moved.Scale = after.Scale;
         }
 
         return moved;
