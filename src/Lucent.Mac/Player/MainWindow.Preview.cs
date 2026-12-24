@@ -85,6 +85,14 @@ public partial class MainWindow
         UpdateLayout();
     }
 
+    /// <summary>For the screenshots: the tour, opened on one of its cards (0 is the welcome).</summary>
+    internal Window PreviewTour(int card)
+    {
+        ShowTour();
+        _tour!.Show(card);
+        return _tour;
+    }
+
     /// <summary>
     /// The single window rearranged with the mouse, as someone would: the library dragged by its title bar onto
     /// the visuals to swap them, then the player's column dragged 140 points, then the whole arrangement kept as a

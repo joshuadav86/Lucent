@@ -30,6 +30,8 @@ namespace Lucent;
 /// each docked onto the player's block and the block still flush, and close again (CheckSeparateWindowsAsync). Then
 /// edges between them are dragged, the windows on each line resizing together, and the queue is dropped back under the
 /// equalizer (CheckEdgeDragsAsync). The Mac app checks the same in its own LayoutCheck.
+/// Before any of that, in the single window it opened as, the tour of where things are is gone through card by card
+/// (CheckTourAsync): its card on its sheet each time, with something lit for every tip to point at.
 /// Last of all, the visuals and the analyzer go full screen and must cover the taskbar (CheckFullScreenCoversTaskbarAsync).
 /// </summary>
 public partial class MainWindow
@@ -76,6 +78,8 @@ public partial class MainWindow
             }
 
             await Task.Delay(TimeSpan.FromSeconds(3));
+            // The tour of where things are, over the single window as a new install sees it (MainWindow.Tour.cs).
+            lines.AddRange(await CheckTourAsync());
             lines.AddRange(await CheckLeavingSingleWindowAsync("first time"));
 
             EnterSingleWindow();

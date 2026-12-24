@@ -55,6 +55,8 @@ using Lucent.Layout;
 //     takes the windows on its line along and the ones against it give way, all of them or none, down to their
 //     smallest, with nothing ending over a window it began clear of; and a window dropped a little off its place
 //     ends docked again on every side it was.
+//   - the tour of where things are (Tour, checked in TourCheck.cs): its cards hold together however Lucent is set
+//     up, and its card lands on the sheet, clear of what the tip points at whenever there's room beside it.
 //   - screens with different scaling (ScreenScales, checked in ScreenScalesCheck.cs): a saved window place is found
 //     on the right screen by the scaling it was saved with, and places kept by the Lucent that Windows stretched
 //     land on the same pixels in each screen's own units.
@@ -168,6 +170,8 @@ CheckFirstStartLines();
 // Separate windows: a window that opens docks onto the player's block (DockedBlockCheck.cs).
 checkedCount += DockedBlockCheck.Run(problems, areas,
     Sets(1.0).SelectMany(set => set.Windows).GroupBy(window => window.Key).Select(group => group.First()).ToList(), Sets(1.0));
+// The tour of where things are: what it says, and where its card goes (TourCheck.cs).
+checkedCount += TourCheck.Run(problems);
 // Separate windows: dragging a window's edge resizes the windows flush against it, and a dropped window ends flush (EdgeDragCheck.cs).
 checkedCount += EdgeDragCheck.Run(problems, areas,
     Sets(1.0).SelectMany(set => set.Windows).GroupBy(window => window.Key).Select(group => group.First()).ToList(), Sets(1.0));

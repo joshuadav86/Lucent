@@ -89,6 +89,14 @@ internal static partial class LayoutCheck
                 lines.Add(line);
             }
 
+            // The tour of where things are, over the screen with the windows apart (MainWindow.Tour.cs; the Windows
+            // app's check goes through it over a single window).
+            if (main is MainWindow player)
+            {
+                Doing("the tour");
+                lines.AddRange(await player.CheckTourAsync());
+            }
+
             lines.AddRange(await CheckSingleWindowAsync(main, visuals));
 
             // Off the player's top edge, so it isn't docked beside it: docked there, the visuals are
@@ -1231,7 +1239,7 @@ internal static partial class LayoutCheck
     /// say) is the player's too while it's open, but it's no part of the layout: it's left out here, and
     /// <see cref="NoteMessages"/> reports it.
     /// </summary>
-    private static IEnumerable<Window> WindowsOf(Window main) => main.OwnedWindows.Where(window => window is not MessageWindow);
+    private static IEnumerable<Window> WindowsOf(Window main) => main.OwnedWindows.Where(window => window is not MessageWindow and not TourWindow);
 
     // Lucent's message boxes seen open during the check, each with its line for the results. Read and written on the
     // UI thread only.
