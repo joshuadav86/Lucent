@@ -79,6 +79,7 @@ public sealed partial class VisualEngine : IDisposable
     private MTLFunction _presentFunction;
     private MTLRenderPipelineState _blendPipeline;
     private MTLRenderPipelineState _downsamplePipeline;
+    private MTLRenderPipelineState _copyPipeline;
     private MTLRenderPipelineState _glowPipeline;
     private MTLRenderPipelineState _glowDownPipeline;
     private MTLRenderPipelineState _glowUpPipeline;
@@ -117,6 +118,13 @@ public sealed partial class VisualEngine : IDisposable
     private int _frameCount;
     private int _activePreset = -1;
     private readonly AutoResolution _autoResolution = new();
+
+    /// <summary>
+    /// How long the graphics card spent on the last frame it finished, in seconds (0 before the first). The
+    /// frame rate can't say: it's held to the screen's refresh. <see cref="AutoResolution"/> uses it to tell
+    /// when there's room to draw more pixels than the window has.
+    /// </summary>
+    private double _drawSeconds;
     private volatile bool _autoResolutionOn;
     private int _fromPreset = -1;
     private double _transitionStart;
@@ -263,7 +271,7 @@ public sealed partial class VisualEngine : IDisposable
 
     /// <summary>
     /// With <see cref="TargetPixels"/> at 0, draw a visual that can't keep up with the screen at fewer
-    /// pixels until it can (the Automatic resolution).
+    /// pixels until it can, and one drawn with time to spare at more (the Automatic resolution).
     /// </summary>
     public bool AutoResolution
     {
@@ -398,6 +406,7 @@ public sealed partial class VisualEngine : IDisposable
         _presentFunction = LoadFunction(_files.Engine("PSPresent"), "engine_present", _engineLibraries);
         _blendPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSBlend"), "engine_blend", _engineLibraries), FeedbackFormat, additive: false);
         _downsamplePipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSDownsample"), "engine_downsample", _engineLibraries), FeedbackFormat, additive: false);
+        _copyPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSCopy"), "engine_copy", _engineLibraries), FeedbackFormat, additive: false);
         _glowPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSGlow"), "engine_glow", _engineLibraries), FeedbackFormat, additive: false);
         _glowDownPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSGlowDown"), "engine_glow_down", _engineLibraries), FeedbackFormat, additive: false);
         _glowUpPipeline = MakePipeline(_vertexFunction, LoadFunction(_files.Engine("PSGlowUp"), "engine_glow_up", _engineLibraries), FeedbackFormat, additive: false);
@@ -609,7 +618,11 @@ public sealed partial class VisualEngine : IDisposable
         var slot = _frame % FramesInFlight;
         if (_inFlight[slot] != IntPtr.Zero)
         {
-            new MTLCommandBuffer(_inFlight[slot]).WaitUntilCompleted();
+            var finished = new MTLCommandBuffer(_inFlight[slot]);
+            finished.WaitUntilCompleted();
+            // A frame that failed on the card has no times: no answer, rather than the last one for ever.
+            _drawSeconds = Math.Max(0.0, finished.GPUEndTime - finished.GPUStartTime);
+
             ObjC.Release(_inFlight[slot]);
             _inFlight[slot] = IntPtr.Zero;
         }
@@ -632,12 +645,6 @@ public sealed partial class VisualEngine : IDisposable
             _renderHeight = 0;
         }
 
-        var (renderWidth, renderHeight) = RenderSizeFor(width, height);
-        if (renderWidth != _renderWidth || renderHeight != _renderHeight)
-        {
-            ResizeRenderTargets(commands, renderWidth, renderHeight);
-        }
-
         if (!_offscreen)
         {
             // Off screen, the recorder hands the analyzer each frame's sound itself.
@@ -646,6 +653,15 @@ public sealed partial class VisualEngine : IDisposable
 
         FollowSong(deltaTime);
         var progress = UpdatePresetChoice(now);
+
+        // Sized once the visual is chosen, so the very frame a change of visual begins on is drawn at the
+        // window's size, as the rest of the change is.
+        var (renderWidth, renderHeight) = RenderSizeFor(width, height);
+        if (renderWidth != _renderWidth || renderHeight != _renderHeight)
+        {
+            ResizeRenderTargetsWithin(commands, width, height, renderWidth, renderHeight);
+        }
+
         if (_activePreset < 0)
         {
             // Nothing compiled yet: show black until the first visual is ready.
@@ -730,10 +746,12 @@ public sealed partial class VisualEngine : IDisposable
         else
         {
             // Mid-transition: run both presets from the same last frame, then blend them.
-            DrawPreset(commands, audio, _transitionTargets[0]!, previous, _fromPreset);
-            DrawPreset(commands, audio, _transitionTargets[1]!, previous, _activePreset);
+            var from = TransitionTarget(commands, 0);
+            var to = TransitionTarget(commands, 1);
+            DrawPreset(commands, audio, from, previous, _fromPreset);
+            DrawPreset(commands, audio, to, previous, _activePreset);
             DrawPass(commands, audio, target.Texture, _renderWidth, _renderHeight, _blendPipeline,
-                _transitionTargets[0]!.Texture, _transitionTargets[1]!.Texture, null);
+                from.Texture, to.Texture, null);
         }
 
         // Pass 2 (only above window resolution): shrink the image to the window.
@@ -962,7 +980,7 @@ public sealed partial class VisualEngine : IDisposable
             new MTLSize { width = ParticleGroupSize, height = 1, depth = 1 });
         compute.EndEncoding();
 
-        var layer = _particleLayer!;
+        var layer = _particleLayer ??= new RenderTarget(_device, commands, _renderWidth, _renderHeight);
         var encoder = BeginPass(commands, layer.Texture, clear: true, clearAlpha: 0);
         encoder.SetViewport(Viewport(_renderWidth, _renderHeight));
         encoder.SetRenderPipelineState(slot.SpritePipeline);
@@ -1292,9 +1310,21 @@ public sealed partial class VisualEngine : IDisposable
         {
             // One read of the mode, so a change lands as one change of goal and pixels together.
             var power = VisualsPower.Effective;
-            _autoResolution.Frame(now, VisualsPower.FrameRate(Display.RefreshRate, power), _activePreset, VisualsPower.PixelShareIn(power));
+            _autoResolution.Frame(
+                now, VisualsPower.FrameRate(Display.RefreshRate, power), _activePreset, VisualsPower.PixelShareIn(power),
+                _drawSeconds, MostShare(power, _windowWidth, _windowHeight));
         }
     }
+
+    /// <summary>
+    /// The biggest share of a window's pixels the visual on screen may be drawn at. Classic presets stay at
+    /// the window's size: they're shown as they were made. So does everything while one visual changes to
+    /// the next, which draws both.
+    /// </summary>
+    private double MostShare(Lucent.Settings.PowerMode power, int windowWidth, int windowHeight) =>
+        _activePreset >= 0 && _fromPreset < 0 && !_slots[_activePreset].Source.IsCommunityPreset
+            ? global::Lucent.Visualizer.AutoResolution.MostShare(windowWidth * windowHeight, power)
+            : 1.0;
 
     /// <summary>The size to draw at: the output's own, or about <see cref="TargetPixels"/> pixels in its shape.</summary>
     private (int Width, int Height) RenderSizeFor(int windowWidth, int windowHeight)
@@ -1306,17 +1336,19 @@ public sealed partial class VisualEngine : IDisposable
         {
             // Power saver: a share of what would be drawn otherwise, never more than the window's own size.
             var pixels = (double)windowWidth * windowHeight;
-            var usual = target > 0 ? Math.Min(target, pixels) : (_autoResolutionOn ? _autoResolution.PixelShare : 1.0) * pixels;
+            var usual = target > 0 ? Math.Min(target, pixels) : (_autoResolutionOn ? Math.Min(_autoResolution.PixelShare, 1.0) : 1.0) * pixels;
             target = Math.Max(1, (int)(usual * saving));
         }
         else if (target <= 0)
         {
-            if (!_autoResolutionOn || _autoResolution.PixelShare >= 1.0)
+            // Held to what this window allows now, which the Automatic resolution only hears of after the frame.
+            var share = _autoResolutionOn ? _autoResolution.PixelShareWithin(MostShare(VisualsPower.Effective, windowWidth, windowHeight), (long)windowWidth * windowHeight) : 1.0;
+            if (share == 1.0)
             {
                 return (windowWidth, windowHeight);
             }
 
-            target = (int)(_autoResolution.PixelShare * windowWidth * windowHeight);
+            target = (int)(share * windowWidth * windowHeight);
         }
 
         var scale = Math.Clamp(Math.Sqrt(target / ((double)windowWidth * windowHeight)), MinRenderScale, MaxRenderScale);
@@ -1331,27 +1363,64 @@ public sealed partial class VisualEngine : IDisposable
         return (Math.Max(1, (int)Math.Round(width * fit)), Math.Max(1, (int)Math.Round(height * fit)));
     }
 
+    /// <summary>
+    /// The two pictures a change of visual is drawn into, made when a change first needs them (and let go
+    /// with the rest when the size changes), so they take no memory while a visual is drawn above the
+    /// window's size, where no change is ever drawn.
+    /// </summary>
+    private RenderTarget TransitionTarget(MTLCommandBuffer commands, int index) =>
+        _transitionTargets[index] ??= new RenderTarget(_device, commands, _renderWidth, _renderHeight);
+
+    /// <summary>
+    /// Makes the pictures at a new size. A size above the window's is a luxury: if the graphics card has no
+    /// room for it, the window's own size is used instead and the bigger one isn't tried again.
+    /// </summary>
+    private void ResizeRenderTargetsWithin(MTLCommandBuffer commands, int windowWidth, int windowHeight, int width, int height)
+    {
+        ResizeRenderTargets(commands, width, height);
+        if (_autoResolutionOn && _targetPixels <= 0 && width > windowWidth && _feedback.Any(picture => picture is null || !picture.Made))
+        {
+            _autoResolution.NoRoom();
+            var (fitWidth, fitHeight) = RenderSizeFor(windowWidth, windowHeight);
+            ResizeRenderTargets(commands, fitWidth, fitHeight);
+        }
+    }
+
     private void ResizeRenderTargets(MTLCommandBuffer commands, int width, int height)
     {
-        // Frames still on the GPU keep their own hold on the old textures, so they can go now.
-        ReleaseRenderTargets();
-        for (var i = 0; i < _feedback.Length; i++)
+        // The picture so far goes with the visual to its new size, so a visual that draws over its last
+        // frame carries on rather than starting again from black.
+        var last = _feedback[1 - _current];
+        _feedback[1 - _current] = null;
+        try
         {
-            _feedback[i] = new RenderTarget(_device, commands, width, height);
-            _transitionTargets[i] = new RenderTarget(_device, commands, width, height);
-        }
+            // Frames still on the GPU keep their own hold on the old textures, so they can go now.
+            // The pictures for a change of visual and for particles are made when first needed.
+            ReleaseRenderTargets();
+            for (var i = 0; i < _feedback.Length; i++)
+            {
+                _feedback[i] = new RenderTarget(_device, commands, width, height);
+            }
 
-        if (width > _windowWidth)
+            if (width > _windowWidth)
+            {
+                _windowTarget = new RenderTarget(_device, commands, _windowWidth, _windowHeight);
+            }
+
+            var sizes = GlowSizes.ForShown(width, height, _windowWidth, _windowHeight);
+            _glowDown = sizes.Select(size => new RenderTarget(_device, commands, size.Width, size.Height)).ToArray();
+            _glowUp = sizes.SkipLast(1).Select(size => new RenderTarget(_device, commands, size.Width, size.Height)).ToArray();
+            _renderWidth = width;
+            _renderHeight = height;
+            if (last is { Made: true } && _feedback[1 - _current] is { Made: true } carried)
+            {
+                DrawPass(commands, _audioTextures[_frameSlot], carried.Texture, width, height, _copyPipeline, last.Texture, null, null);
+            }
+        }
+        finally
         {
-            _windowTarget = new RenderTarget(_device, commands, _windowWidth, _windowHeight);
+            last?.Dispose();
         }
-
-        var sizes = GlowSizes.ForShown(width, height, _windowWidth, _windowHeight);
-        _glowDown = sizes.Select(size => new RenderTarget(_device, commands, size.Width, size.Height)).ToArray();
-        _glowUp = sizes.SkipLast(1).Select(size => new RenderTarget(_device, commands, size.Width, size.Height)).ToArray();
-        _particleLayer = new RenderTarget(_device, commands, width, height);
-        _renderWidth = width;
-        _renderHeight = height;
     }
 
     private void ReleaseRenderTargets()
@@ -1464,6 +1533,7 @@ public sealed partial class VisualEngine : IDisposable
         _presentFunction.Dispose();
         _blendPipeline.Dispose();
         _downsamplePipeline.Dispose();
+        _copyPipeline.Dispose();
         _glowPipeline.Dispose();
         _glowDownPipeline.Dispose();
         _glowUpPipeline.Dispose();
@@ -1578,12 +1648,17 @@ public sealed partial class VisualEngine : IDisposable
             description.Usage = MTLTextureUsage.RenderTarget | MTLTextureUsage.ShaderRead;
             description.StorageMode = MTLStorageMode.Private;
             Texture = device.NewTexture(description);
-
-            // Start black: the first frame reads it as the "previous" picture.
-            EndPass(BeginPass(commands, Texture, clear: true));
             Width = width;
             Height = height;
+            if (Made)
+            {
+                // Start black: the first frame reads it as the "previous" picture.
+                EndPass(BeginPass(commands, Texture, clear: true));
+            }
         }
+
+        /// <summary>False if the graphics card had no room for a picture of this size.</summary>
+        public bool Made => Texture.NativePtr != IntPtr.Zero;
 
         public int Width { get; }
 
@@ -1591,6 +1666,12 @@ public sealed partial class VisualEngine : IDisposable
 
         public MTLTexture Texture { get; }
 
-        public void Dispose() => Texture.Dispose();
+        public void Dispose()
+        {
+            if (Made)
+            {
+                Texture.Dispose();
+            }
+        }
     }
 }

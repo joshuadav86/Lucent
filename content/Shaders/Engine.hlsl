@@ -34,6 +34,12 @@ float4 PSDownsample(VSOut input) : SV_Target
     return float4(total / (taps * taps), 1.0);
 }
 
+// The picture as it is, at another size: when the size a visual is drawn at changes, its last frame goes with it.
+float4 PSCopy(VSOut input) : SV_Target
+{
+    return float4(previous(input.uv), 1.0);
+}
+
 // A second picture for the pass being drawn. Blending two presets, it's the new preset's picture (PSBlend); making
 // the glow, it's the next smaller copy (PSGlowUp); putting the result on the screen, it's the finished glow.
 Texture2D NextFrame : register(t2);

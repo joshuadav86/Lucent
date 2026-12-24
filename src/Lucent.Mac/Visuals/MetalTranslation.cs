@@ -29,6 +29,7 @@ public static unsafe class MetalTranslation
         ["PSPresent"] = "engine_present",
         ["PSBlend"] = "engine_blend",
         ["PSDownsample"] = "engine_downsample",
+        ["PSCopy"] = "engine_copy",
         ["PSGlow"] = "engine_glow",
         ["PSGlowDown"] = "engine_glow_down",
         ["PSGlowUp"] = "engine_glow_up",

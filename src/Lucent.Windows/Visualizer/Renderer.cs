@@ -73,6 +73,7 @@ public sealed partial class Renderer : IDisposable
     private int _compilersRunning;
     private int _activePreset = -1;
     private readonly AutoResolution _autoResolution = new();
+    private DrawTimer? _drawTimer;
     private volatile bool _autoResolutionOn;
     private int _fromPreset = -1;
     private double _transitionStart;
@@ -118,6 +119,7 @@ public sealed partial class Renderer : IDisposable
     private ID3D11PixelShader? _presentShader;
     private ID3D11PixelShader? _blendShader;
     private ID3D11PixelShader? _downsampleShader;
+    private ID3D11PixelShader? _copyShader;
     private ID3D11PixelShader? _glowShader;
     private ID3D11PixelShader? _glowDownShader;
     private ID3D11PixelShader? _glowUpShader;
@@ -230,7 +232,7 @@ public sealed partial class Renderer : IDisposable
 
     /// <summary>
     /// With <see cref="TargetPixels"/> at 0, draw a visual that can't keep up with the screen at fewer
-    /// pixels until it can (the Automatic resolution).
+    /// pixels until it can, and one drawn with time to spare at more (the Automatic resolution).
     /// </summary>
     public bool AutoResolution
     {
@@ -451,6 +453,7 @@ public sealed partial class Renderer : IDisposable
         // Particles are glowing dots added on top of each other, drawn from both sides.
         _additiveBlend = device.CreateBlendState(new BlendDescription(Blend.One, Blend.One));
         _noCulling = device.CreateRasterizerState(RasterizerDescription.CullNone);
+        _drawTimer = DrawTimer.TryCreate(device);
     }
 
     private void CompileEngineShaders()
@@ -461,6 +464,7 @@ public sealed partial class Renderer : IDisposable
         _presentShader = CreatePixelShader(device, engine, "PSPresent", "Engine.hlsl");
         _blendShader = CreatePixelShader(device, engine, "PSBlend", "Engine.hlsl");
         _downsampleShader = CreatePixelShader(device, engine, "PSDownsample", "Engine.hlsl");
+        _copyShader = CreatePixelShader(device, engine, "PSCopy", "Engine.hlsl");
         _glowShader = CreatePixelShader(device, engine, "PSGlow", "Engine.hlsl");
         _glowDownShader = CreatePixelShader(device, engine, "PSGlowDown", "Engine.hlsl");
         _glowUpShader = CreatePixelShader(device, engine, "PSGlowUp", "Engine.hlsl");
@@ -735,15 +739,18 @@ public sealed partial class Renderer : IDisposable
                 ResizeWindow(width, height, wantHdr);
             }
 
-            var (renderWidth, renderHeight) = RenderSizeFor(width, height);
-            if (renderWidth != _renderWidth || renderHeight != _renderHeight)
-            {
-                ResizeRenderTargets(renderWidth, renderHeight);
-            }
-
             _analyzer.Update(deltaTime);
             FollowSong(deltaTime);
             var progress = UpdatePresetChoice(now);
+
+            // Sized once the visual is chosen, so the very frame a change of visual begins on is drawn at
+            // the window's size, as the rest of the change is.
+            var (renderWidth, renderHeight) = RenderSizeFor(width, height);
+            if (renderWidth != _renderWidth || renderHeight != _renderHeight)
+            {
+                ResizeRenderTargetsWithin(width, height, renderWidth, renderHeight);
+            }
+
             if (_activePreset < 0)
             {
                 // Nothing compiled yet: show black until the first visual is ready.
@@ -752,13 +759,18 @@ public sealed partial class Renderer : IDisposable
                 continue;
             }
 
+            _drawTimer?.Begin(context);
             DrawFrame(now, deltaTime, progress, _backBufferView!);
-            Present();
-            if (_autoResolutionOn && _targetPixels <= 0)
+            _drawTimer?.End(context);
+
+            // A frame nobody could see (the window is covered) says nothing about whether the visual keeps up.
+            if (Present() && _autoResolutionOn && _targetPixels <= 0)
             {
                 // One read of the mode, so a change lands as one change of goal and pixels together.
                 var power = VisualsPower.Effective;
-                _autoResolution.Frame(now, VisualsPower.FrameRate(_display.RefreshRate, power), _activePreset, VisualsPower.PixelShareIn(power));
+                _autoResolution.Frame(
+                    now, VisualsPower.FrameRate(_display.RefreshRate, power), _activePreset, VisualsPower.PixelShareIn(power),
+                    _drawTimer?.Seconds ?? 0.0, MostShare(power, _windowWidth, _windowHeight));
             }
 
             frames++;
@@ -847,9 +859,11 @@ public sealed partial class Renderer : IDisposable
         else
         {
             // Mid-transition: run both presets from the same last frame, then blend them.
-            DrawPreset(_transitionTargets[0]!, previous, _fromPreset);
-            DrawPreset(_transitionTargets[1]!, previous, _activePreset);
-            DrawPass(target.RenderTargetView, _transitionTargets[0]!.ShaderResource, _blendShader!, _transitionTargets[1]!.ShaderResource);
+            var from = TransitionTarget(0);
+            var to = TransitionTarget(1);
+            DrawPreset(from, previous, _fromPreset);
+            DrawPreset(to, previous, _activePreset);
+            DrawPass(target.RenderTargetView, from.ShaderResource, _blendShader!, to.ShaderResource);
         }
 
         // Pass 2 (only above window resolution): shrink the image to the window.
@@ -1118,7 +1132,7 @@ public sealed partial class Renderer : IDisposable
         context.CSSetUnorderedAccessView(0, null!);
         context.CSSetShaderResource(0, null!);
 
-        var layer = _particleLayer!;
+        var layer = _particleLayer ??= new RenderTarget(_device!, context, _renderWidth, _renderHeight);
         context.PSSetShaderResource(0, null!);
         context.PSSetShaderResource(3, null!);
         context.OMSetRenderTargets(layer.RenderTargetView, null);
@@ -1210,7 +1224,8 @@ public sealed partial class Renderer : IDisposable
         context.PSSetShaderResource(3, null!);
     }
 
-    private void Present()
+    /// <summary>Shows the frame. False if Windows says nobody could see it.</summary>
+    private bool Present()
     {
         // Balanced and Power saver hold each frame up for whole refreshes on a faster screen (two at
         // 120 Hz in Balanced), so the loop runs that much less often.
@@ -1226,7 +1241,10 @@ public sealed partial class Renderer : IDisposable
             // Windows says nobody can see the window (covered, or on another desktop): draw less
             // often until it's back, rather than at the screen's full rate.
             Thread.Sleep(50);
+            return false;
         }
+
+        return true;
     }
 
     /// <summary>DXGI_STATUS_OCCLUDED: the frame was shown nowhere, as the window can't be seen.</summary>
@@ -1419,6 +1437,16 @@ public sealed partial class Renderer : IDisposable
 
     // ---- Sizes, supersampling and HDR ----
 
+    /// <summary>
+    /// The biggest share of a window's pixels the visual on screen may be drawn at. Classic presets stay at
+    /// the window's size: they're shown as they were made. So does everything while one visual changes to
+    /// the next, which draws both.
+    /// </summary>
+    private double MostShare(Settings.PowerMode power, int windowWidth, int windowHeight) =>
+        _activePreset >= 0 && _fromPreset < 0 && !_slots[_activePreset].Source.IsCommunityPreset
+            ? global::Lucent.Visualizer.AutoResolution.MostShare(windowWidth * windowHeight, power)
+            : 1.0;
+
     /// <summary>The size to draw at: the window's own, or about <see cref="TargetPixels"/> pixels in the window's shape.</summary>
     private (int Width, int Height) RenderSizeFor(int windowWidth, int windowHeight)
     {
@@ -1429,17 +1457,19 @@ public sealed partial class Renderer : IDisposable
         {
             // Power saver: a share of what would be drawn otherwise, never more than the window's own size.
             var pixels = (double)windowWidth * windowHeight;
-            var usual = target > 0 ? Math.Min(target, pixels) : (_autoResolutionOn ? _autoResolution.PixelShare : 1.0) * pixels;
+            var usual = target > 0 ? Math.Min(target, pixels) : (_autoResolutionOn ? Math.Min(_autoResolution.PixelShare, 1.0) : 1.0) * pixels;
             target = Math.Max(1, (int)(usual * saving));
         }
         else if (target <= 0)
         {
-            if (!_autoResolutionOn || _autoResolution.PixelShare >= 1.0)
+            // Held to what this window allows now, which the Automatic resolution only hears of after the frame.
+            var share = _autoResolutionOn ? _autoResolution.PixelShareWithin(MostShare(VisualsPower.Effective, windowWidth, windowHeight), (long)windowWidth * windowHeight) : 1.0;
+            if (share == 1.0)
             {
                 return (windowWidth, windowHeight);
             }
 
-            target = (int)(_autoResolution.PixelShare * windowWidth * windowHeight);
+            target = (int)(share * windowWidth * windowHeight);
         }
 
         var scale = Math.Clamp(Math.Sqrt(target / ((double)windowWidth * windowHeight)), MinRenderScale, MaxRenderScale);
@@ -1518,27 +1548,77 @@ public sealed partial class Renderer : IDisposable
         }
     }
 
+    /// <summary>
+    /// The two pictures a change of visual is drawn into, made when a change first needs them (and let go
+    /// with the rest when the size changes), so they take no memory while a visual is drawn above the
+    /// window's size, where no change is ever drawn.
+    /// </summary>
+    private RenderTarget TransitionTarget(int index) =>
+        _transitionTargets[index] ??= new RenderTarget(_device!, _context!, _renderWidth, _renderHeight);
+
+    /// <summary>
+    /// Makes the pictures at a new size. A size above the window's is a luxury: if the graphics card has no
+    /// room for it, the window's own size is used instead and the bigger one isn't tried again.
+    /// </summary>
+    private void ResizeRenderTargetsWithin(int windowWidth, int windowHeight, int width, int height)
+    {
+        try
+        {
+            ResizeRenderTargets(width, height);
+        }
+        catch (Exception ex) when (_autoResolutionOn && _targetPixels <= 0 && width > windowWidth && !IsDeviceLost(ex))
+        {
+            _autoResolution.NoRoom();
+            var (fitWidth, fitHeight) = RenderSizeFor(windowWidth, windowHeight);
+            ResizeRenderTargets(fitWidth, fitHeight);
+        }
+    }
+
     private void ResizeRenderTargets(int width, int height)
     {
         var device = _device!;
-        _context!.ClearState();
-        ReleaseRenderTargets();
+        var context = _context!;
+        context.ClearState();
 
+        // The picture so far goes with the visual to its new size, so a visual that draws over its last
+        // frame carries on rather than starting again from black.
+        var last = _feedback[1 - _currentFeedback];
+        _feedback[1 - _currentFeedback] = null;
+        try
+        {
+            ReleaseRenderTargets();
+            MakeRenderTargets(device, context, width, height);
+            if (last is not null && _copyShader is not null && _vertexShader is not null)
+            {
+                UseFrameState();
+                DrawPass(_feedback[1 - _currentFeedback]!.RenderTargetView, last.ShaderResource, _copyShader, null);
+
+                // The new picture is still the one being drawn into: let go of it, so the frame's first pass can read it.
+                context.ClearState();
+            }
+        }
+        finally
+        {
+            last?.Dispose();
+        }
+    }
+
+    private void MakeRenderTargets(ID3D11Device device, ID3D11DeviceContext context, int width, int height)
+    {
+        // The pictures for a change of visual and for particles are made when first needed.
         for (var i = 0; i < _feedback.Length; i++)
         {
-            _feedback[i] = new RenderTarget(device, _context, width, height);
-            _transitionTargets[i] = new RenderTarget(device, _context, width, height);
+            _feedback[i] = new RenderTarget(device, context, width, height);
         }
 
         if (width > _windowWidth)
         {
-            _windowTarget = new RenderTarget(device, _context, _windowWidth, _windowHeight);
+            _windowTarget = new RenderTarget(device, context, _windowWidth, _windowHeight);
         }
 
         var sizes = GlowSizes.ForShown(width, height, _windowWidth, _windowHeight);
-        _glowDown = sizes.Select(size => new RenderTarget(device, _context, size.Width, size.Height)).ToArray();
-        _glowUp = sizes.SkipLast(1).Select(size => new RenderTarget(device, _context, size.Width, size.Height)).ToArray();
-        _particleLayer = new RenderTarget(device, _context, width, height);
+        _glowDown = sizes.Select(size => new RenderTarget(device, context, size.Width, size.Height)).ToArray();
+        _glowUp = sizes.SkipLast(1).Select(size => new RenderTarget(device, context, size.Width, size.Height)).ToArray();
         _renderWidth = width;
         _renderHeight = height;
     }
@@ -1636,6 +1716,8 @@ public sealed partial class Renderer : IDisposable
         _blendShader = null;
         _downsampleShader?.Dispose();
         _downsampleShader = null;
+        _copyShader?.Dispose();
+        _copyShader = null;
         _glowShader?.Dispose();
         _glowShader = null;
         _glowDownShader?.Dispose();
@@ -1650,6 +1732,8 @@ public sealed partial class Renderer : IDisposable
         _additiveBlend = null;
         _noCulling?.Dispose();
         _noCulling = null;
+        _drawTimer?.Dispose();
+        _drawTimer = null;
         _vertexShader?.Dispose();
         _vertexShader = null;
         _sampler?.Dispose();
