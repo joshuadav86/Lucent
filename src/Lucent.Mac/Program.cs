@@ -57,6 +57,13 @@ public static class Program
         FreshStart.Apply();
         CrashReports.Start();
 
+        // Avalonia can't start on a Mac with no screen on (it closes with error -6661), so wait for one.
+        var waited = Interop.Screens.WaitForOne();
+        if (waited.TotalSeconds >= 1)
+        {
+            ErrorLog.Write("Screen", $"Waited {waited.TotalSeconds:0} s for a screen before starting.");
+        }
+
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
         return 0;
     }

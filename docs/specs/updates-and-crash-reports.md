@@ -36,6 +36,8 @@ Crash reports read the Application event log (1000/1026). Installs per user with
 
 Crash reports read `~/Library/Logs/DiagnosticReports/Lucent*.ips`. Signed and notarized (Developer ID). Keychain items are re-saved once per signing change.
 
+Started on a Mac with no screen on (lid shut and no monitor, or no monitor plugged in), Lucent waits for a screen and then opens as usual (`Interop/Screens.cs`). Avalonia can't start without one: its frame timer fails with error -6661, which used to close Lucent before a window opened. The wait is noted in `errors.log` as "Screen".
+
 ## Parity gaps
 
 Windows code signing waits on Azure identity validation.
