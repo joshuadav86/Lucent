@@ -28,6 +28,9 @@ var jobs = new List<(string Name, string Source, string Entry, string OutFile)>
     ("Engine.hlsl", engine, "PSPresent", "Engine.PSPresent.metal"),
     ("Engine.hlsl", engine, "PSBlend", "Engine.PSBlend.metal"),
     ("Engine.hlsl", engine, "PSDownsample", "Engine.PSDownsample.metal"),
+    ("Engine.hlsl", engine, "PSGlow", "Engine.PSGlow.metal"),
+    ("Engine.hlsl", engine, "PSGlowDown", "Engine.PSGlowDown.metal"),
+    ("Engine.hlsl", engine, "PSGlowUp", "Engine.PSGlowUp.metal"),
     ("Particles.hlsli", MetalTranslation.SpriteSource(common, particles), "PSSprite", "Particles.PSSprite.metal"),
 };
 

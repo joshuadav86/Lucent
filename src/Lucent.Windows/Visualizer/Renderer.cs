@@ -14,8 +14,9 @@ namespace Lucent.Visualizer;
 /// <summary>
 /// Draws the visualizer with Direct3D 11 on its own thread. Each frame the current preset reads
 /// the previous frame (feedback) and draws on top of it. When drawing above window resolution the
-/// result is shrunk to the window (supersampling), then it's bloomed and tone-mapped onto the
-/// window, in HDR on HDR screens. Visuals compile in the background (and are cached on disk),
+/// result is shrunk to the window (supersampling). Then the glow is made from its bright parts in a
+/// few small passes, and the last pass adds it and tone-maps the picture onto the window, in HDR on
+/// HDR screens. Visuals compile in the background (and are cached on disk),
 /// so the first one appears straight away. Particle visuals also move hundreds of thousands of
 /// particles with a compute shader each frame and draw them as glowing dots before their own pass.
 /// It can also draw without a window, one frame at a time, for recording a video (Renderer.Offscreen.cs).
@@ -95,6 +96,14 @@ public sealed partial class Renderer : IDisposable
     private RenderTarget? _windowTarget;
     private readonly RenderTarget?[] _feedback = new RenderTarget?[2];
     private readonly RenderTarget?[] _transitionTargets = new RenderTarget?[2];
+
+    /// <summary>
+    /// The glow's pictures (see Engine.hlsl): the picture's bright parts at half its size and smaller
+    /// (<see cref="_glowDown"/>), and the glow put together on the way back up (<see cref="_glowUp"/>, which
+    /// has no smallest one). Sized by <see cref="GlowSizes"/>.
+    /// </summary>
+    private RenderTarget[] _glowDown = [];
+    private RenderTarget[] _glowUp = [];
     private ID3D11Texture2D? _audioTexture;
     private ID3D11ShaderResourceView? _audioView;
     private ID3D11Texture2D? _captionTexture;
@@ -109,6 +118,9 @@ public sealed partial class Renderer : IDisposable
     private ID3D11PixelShader? _presentShader;
     private ID3D11PixelShader? _blendShader;
     private ID3D11PixelShader? _downsampleShader;
+    private ID3D11PixelShader? _glowShader;
+    private ID3D11PixelShader? _glowDownShader;
+    private ID3D11PixelShader? _glowUpShader;
     private ID3D11PixelShader? _spriteShader;
     private ID3D11BlendState? _additiveBlend;
     private ID3D11RasterizerState? _noCulling;
@@ -449,6 +461,9 @@ public sealed partial class Renderer : IDisposable
         _presentShader = CreatePixelShader(device, engine, "PSPresent", "Engine.hlsl");
         _blendShader = CreatePixelShader(device, engine, "PSBlend", "Engine.hlsl");
         _downsampleShader = CreatePixelShader(device, engine, "PSDownsample", "Engine.hlsl");
+        _glowShader = CreatePixelShader(device, engine, "PSGlow", "Engine.hlsl");
+        _glowDownShader = CreatePixelShader(device, engine, "PSGlowDown", "Engine.hlsl");
+        _glowUpShader = CreatePixelShader(device, engine, "PSGlowUp", "Engine.hlsl");
         var sprites = PresetLibrary.ReadShader("Common.hlsli") + "\n" + PresetLibrary.ReadShader("Particles.hlsli");
         _spriteShader = CreatePixelShader(device, sprites, "PSSprite", "Particles.hlsli");
         if (_slots.Any(slot => slot.Source.IsMilkDrop))
@@ -846,9 +861,46 @@ public sealed partial class Renderer : IDisposable
             shown = _windowTarget;
         }
 
-        // Pass 3: bloom and tone-map the result onto the window.
-        DrawPass(output, shown.ShaderResource, _presentShader!, null);
+        // Pass 3: the glow, made from the picture's bright parts.
+        var glow = DrawGlow(shown);
+
+        // Pass 4: add the glow and tone-map the result onto the window.
+        context.RSSetViewport(0, 0, _windowWidth, _windowHeight, 0, 1);
+        DrawPass(output, shown.ShaderResource, _presentShader!, glow);
         _currentFeedback = 1 - _currentFeedback;
+    }
+
+    /// <summary>
+    /// Makes the glow for the picture about to be shown and returns it. When nothing would show of it (Glow is
+    /// Off, or a classic preset is shown as it was made) it isn't made, which costs nothing, and the last one
+    /// (or black) is returned for the last pass to read and not use. Engine.hlsl explains the steps: the
+    /// bright parts at half size, smaller and smaller copies, then back up adding each.
+    /// </summary>
+    private ID3D11ShaderResourceView DrawGlow(RenderTarget picture)
+    {
+        if (!GlowSizes.Wanted(bloomStrength: _constants[14], plainOutput: _constants[23]))
+        {
+            return _glowUp[0].ShaderResource;
+        }
+
+        var context = _context!;
+        for (var i = 0; i < _glowDown.Length; i++)
+        {
+            context.RSSetViewport(0, 0, _glowDown[i].Width, _glowDown[i].Height, 0, 1);
+            DrawPass(
+                _glowDown[i].RenderTargetView, i == 0 ? picture.ShaderResource : _glowDown[i - 1].ShaderResource,
+                i == 0 ? _glowShader! : _glowDownShader!, null);
+        }
+
+        var wider = _glowDown[^1].ShaderResource;
+        for (var i = _glowUp.Length - 1; i >= 0; i--)
+        {
+            context.RSSetViewport(0, 0, _glowUp[i].Width, _glowUp[i].Height, 0, 1);
+            DrawPass(_glowUp[i].RenderTargetView, _glowDown[i].ShaderResource, _glowUpShader!, wider);
+            wider = _glowUp[i].ShaderResource;
+        }
+
+        return wider;
     }
 
     /// <summary>
@@ -1483,6 +1535,9 @@ public sealed partial class Renderer : IDisposable
             _windowTarget = new RenderTarget(device, _context, _windowWidth, _windowHeight);
         }
 
+        var sizes = GlowSizes.ForShown(width, height, _windowWidth, _windowHeight);
+        _glowDown = sizes.Select(size => new RenderTarget(device, _context, size.Width, size.Height)).ToArray();
+        _glowUp = sizes.SkipLast(1).Select(size => new RenderTarget(device, _context, size.Width, size.Height)).ToArray();
         _particleLayer = new RenderTarget(device, _context, width, height);
         _renderWidth = width;
         _renderHeight = height;
@@ -1500,6 +1555,13 @@ public sealed partial class Renderer : IDisposable
 
         _windowTarget?.Dispose();
         _windowTarget = null;
+        foreach (var target in _glowDown.Concat(_glowUp))
+        {
+            target.Dispose();
+        }
+
+        _glowDown = [];
+        _glowUp = [];
         _particleLayer?.Dispose();
         _particleLayer = null;
     }
@@ -1574,6 +1636,12 @@ public sealed partial class Renderer : IDisposable
         _blendShader = null;
         _downsampleShader?.Dispose();
         _downsampleShader = null;
+        _glowShader?.Dispose();
+        _glowShader = null;
+        _glowDownShader?.Dispose();
+        _glowDownShader = null;
+        _glowUpShader?.Dispose();
+        _glowUpShader = null;
         _spriteShader?.Dispose();
         _spriteShader = null;
         _milkDrop?.Dispose();
@@ -1698,7 +1766,7 @@ public sealed partial class Renderer : IDisposable
         }
     }
 
-    /// <summary>A texture the visualizer draws into and reads back from (feedback, transitions, supersampling).</summary>
+    /// <summary>A texture the visualizer draws into and reads back from (feedback, transitions, supersampling, glow).</summary>
     private sealed class RenderTarget : IDisposable
     {
         public RenderTarget(ID3D11Device device, ID3D11DeviceContext context, int width, int height)
@@ -1710,7 +1778,13 @@ public sealed partial class Renderer : IDisposable
             RenderTargetView = device.CreateRenderTargetView(Texture, null);
             ShaderResource = device.CreateShaderResourceView(Texture, null);
             context.ClearRenderTargetView(RenderTargetView, new Color4(0f, 0f, 0f, 1f));
+            Width = width;
+            Height = height;
         }
+
+        public int Width { get; }
+
+        public int Height { get; }
 
         public ID3D11Texture2D Texture { get; }
 
