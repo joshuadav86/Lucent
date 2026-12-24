@@ -45,45 +45,65 @@ float4 slPanes(float2 at, float2 size, float2 wide, float key, float share)
     float2 local = at - id * size;
     float2 own = float2(wrap(id.x, SlFlown / size.x), id.y + 40.0) + key * float2(17.0, 31.0);
     float pick = hash(own + 0.37);
-    float tone = hash(own * 1.31 + 5.1);
-    float part = hash(own * 0.77 + 9.7);
 
-    // The pane's place in its cell, clear of the cell's edges; it slides a little to and fro in its own time.
-    float2 span = size * float2(0.35 + 0.5 * tone, 0.3 + 0.5 * part);
-    float2 slide = 0.5 + 0.5 * sin(Time * (0.25 + 0.3 * pick) + float2(40.0 * tone, 30.0 * part));
-    float2 low = size * 0.07 + (size * 0.86 - span) * slide;
-    float2 high = low + span;
-
-    // Too small to make out: melt into the average of the layer.
+    // Most cells hold no pane: only one too small to make out still adds its share of the layer's average.
     float far = saturate(max(wide.x / size.x, wide.y / size.y) * 1.6 - 0.5);
-    float inside = slCover(local.x, low.x, high.x, wide.x) * slCover(local.y, low.y, high.y, wide.y);
-    float here = lerp(step(pick, share) * inside, share * 0.33, far);
+    float has = step(pick, share);
+    float4 result = 0.0;
+    [branch]
+    if (far >= 1.0)
+    {
+        // All of them too small: the light and the cover of a layer of panes, averaged over every kind of pane.
+        float loud = dot(SlHeard, float4(0.3, 0.25, 0.25, 0.2));
+        float plain = 0.05 + 0.28 * loud;
+        float vivid = 0.16 + 1.25 * loud;
+        float pale = (0.25 + 0.75 * loud) * (0.25 * plain + vivid / 7.0);
+        result.rgb = (SlCool * (plain + 0.25 * vivid - pale) + SlPale * pale) * share * 0.33;
+        result.a = share * 0.33 * 0.32;
+    }
+    else if (has + far > 0.0)
+    {
+        float tone = hash(own * 1.31 + 5.1);
+        float part = hash(own * 0.77 + 9.7);
 
-    // Its edges, a fine bright line inside the rim.
-    float2 toEdge = min(local - low, high - local);
-    float2 line2 = max(float2(0.018, 0.012), wide);
-    float2 rims = saturate(1.0 - abs(toEdge) / line2) * float2(0.018, 0.012) / line2;
-    float rim = max(rims.x, rims.y) * step(pick, share) * step(-line2.x, toEdge.x) * step(-line2.y, toEdge.y) * (1.0 - far);
+        // The pane's place in its cell, clear of the cell's edges; it slides a little to and fro in its own time.
+        float2 span = size * float2(0.35 + 0.5 * tone, 0.3 + 0.5 * part);
+        float2 slide = 0.5 + 0.5 * sin(Time * (0.25 + 0.3 * pick) + float2(40.0 * tone, 30.0 * part));
+        float2 low = size * 0.07 + (size * 0.86 - span) * slide;
+        float2 high = low + span;
+        float inside = slCover(local.x, low.x, high.x, wide.x) * slCover(local.y, low.y, high.y, wide.y);
+        float here = lerp(has * inside, share * 0.33, far);
 
-    // Long reflections lying along the glass.
-    float2 streaks = float2(at.x * 0.125 + 7.0 * tone, local.y * 9.0 / size.y + 60.0 * tone);
-    float sheen = lerp(0.55 + 0.9 * noise(float2(wrap(streaks.x, 48.0), streaks.y)), 1.0, saturate(wide.y * 6.0 / size.y));
+        // Its edges, a fine bright line inside the rim.
+        float2 toEdge = min(local - low, high - local);
+        float2 line2 = max(float2(0.018, 0.012), wide);
+        float2 rims = saturate(1.0 - abs(toEdge) / line2) * float2(0.018, 0.012) / line2;
+        float rim = max(rims.x, rims.y) * has * step(-line2.x, toEdge.x) * step(-line2.y, toEdge.y) * (1.0 - far);
 
-    float4 mine = part < 0.3 ? float4(1.0, 0.0, 0.0, 0.0) : (part < 0.55 ? float4(0.0, 1.0, 0.0, 0.0)
-                : (part < 0.8 ? float4(0.0, 0.0, 1.0, 0.0) : float4(0.0, 0.0, 0.0, 1.0)));
-    float loud = dot(mine, SlHeard);
-    float rare = tone * tone * tone;
-    float shine = 0.05 + 0.16 * rare + (0.28 + 1.25 * rare) * loud;
-    float3 light = lerp(SlCool, SlPale, saturate((0.25 + 0.75 * loud) * rare)) * shine * sheen;
-    // A star of light at one corner of the brighter panes.
-    float2 fromCorner = (local - float2(low.x, high.y)) / (0.02 + wide * 1.2);
-    float star = exp(-abs(fromCorner.x) * 0.35 - abs(fromCorner.y) * 3.0) + exp(-abs(fromCorner.x) * 3.0 - abs(fromCorner.y) * 0.35);
-    float2 margin = saturate(min(local, size - local) / (size * 0.07));
-    star *= margin.x * margin.y * step(pick, share) * rare * (1.0 - far) * (0.3 + 1.6 * loud);
+        // Each pane listens to one of the four parts of the music.
+        float loud = part < 0.3 ? SlHeard.x : (part < 0.55 ? SlHeard.y : (part < 0.8 ? SlHeard.z : SlHeard.w));
+        float rare = tone * tone * tone;
 
-    float4 result;
-    result.rgb = light * here + lerp(SlCool, SlPale, 0.5) * rim * (0.2 + 0.9 * loud) + SlPale * star;
-    result.a = here * (0.22 + 0.4 * rare);
+        // A star of light at one corner of the brighter panes.
+        float2 fromCorner = abs(local - float2(low.x, high.y)) / (0.02 + wide * 1.2);
+        float star = exp(-fromCorner.x * 0.35 - fromCorner.y * 3.0) + exp(-fromCorner.x * 3.0 - fromCorner.y * 0.35);
+        float2 margin = saturate(min(local, size - local) / (size * 0.07));
+        star *= margin.x * margin.y * has * rare * (1.0 - far) * (0.3 + 1.6 * loud);
+
+        [branch]
+        if (here > 0.0)
+        {
+            // Long reflections lying along the glass.
+            float2 streaks = float2(at.x * 0.125 + 7.0 * tone, local.y * 9.0 / size.y + 60.0 * tone);
+            float sheen = lerp(0.55 + 0.9 * noise(float2(wrap(streaks.x, 48.0), streaks.y)), 1.0, saturate(wide.y * 6.0 / size.y));
+            float shine = 0.05 + 0.16 * rare + (0.28 + 1.25 * rare) * loud;
+            result.rgb = lerp(SlCool, SlPale, saturate((0.25 + 0.75 * loud) * rare)) * shine * sheen * here;
+        }
+
+        result.rgb += lerp(SlCool, SlPale, 0.5) * rim * (0.2 + 0.9 * loud) + SlPale * star;
+        result.a = here * (0.22 + 0.4 * rare);
+    }
+
     return result;
 }
 
@@ -103,27 +123,35 @@ float3 slTrains(float2 at, float2 wide, float key, float laneWide)
     // Its tail thins out behind the head.
     float tail = smoothstep(0.0, 0.02, in01) * exp(-in01 * (3.0 + 6.0 * luck)) * step(luck, 0.45);
     float heat = tail * (0.4 + 1.5 * SlHeard.x);
+    float3 light = 0.0;
 
-    // A train is a bundle of fine glowing threads, beaded with lights, with a brighter one through the middle.
-    float run = wrap(along, SlFlown);
-    float bundle = exp(-abs(across) / (0.05 + wide.y)) * 0.05 / (0.05 + wide.y);
-    float2 weave = float2(run * 2.0, across * 85.0 + lane * 9.0 + key);
-    float threads = noise(weave) * noise(float2(run * 3.0, weave.y * 0.6));
-    threads = lerp(threads * threads * 9.0, 0.8, saturate(wide.y * 60.0 - 0.3));
-    float thin = max(0.006, 0.8 * wide.y);
-    float core = exp(-across * across / (thin * thin)) * 0.006 / thin * (0.4 + 1.2 * noise(float2(run * 2.0, lane)));
+    // Nothing to work out between the lanes, or where no train is passing.
+    [branch]
+    if (heat * exp(-abs(across) / (0.11 + wide.y)) > 0.003)
+    {
+        // A train is a bundle of fine glowing threads, beaded with lights, with a brighter one through the middle.
+        float run = wrap(along, SlFlown);
+        float bundle = exp(-abs(across) / (0.05 + wide.y)) * 0.05 / (0.05 + wide.y);
+        float2 weave = float2(run * 2.0, across * 85.0 + lane * 9.0 + key);
+        float threads = noise(weave) * noise(float2(run * 3.0, weave.y * 0.6));
+        threads = lerp(threads * threads * 9.0, 0.8, saturate(wide.y * 60.0 - 0.3));
+        float thin = max(0.006, 0.8 * wide.y);
+        float core = exp(-across * across / (thin * thin)) * 0.006 / thin * (0.4 + 1.2 * noise(float2(run * 2.0, lane)));
 
-    // Here and there a post of light stands across it.
-    float post = floor(run);
-    float at01 = run - post - 0.5;
-    float slim = max(0.012, wide.x);
-    float posts = step(hash(float2(post, lane + key)), 0.3) * exp(-at01 * at01 / (slim * slim)) * 0.012 / slim
-                * exp(-abs(across) / 0.11);
+        // Here and there a post of light stands across it.
+        float post = floor(run);
+        float at01 = run - post - 0.5;
+        float slim = max(0.012, wide.x);
+        float posts = step(hash(float2(post, lane + key)), 0.3) * exp(-at01 * at01 / (slim * slim)) * 0.012 / slim
+                    * exp(-abs(across) / 0.11);
 
-    // Red where it's faint, through amber to pale gold where it's hot.
-    float power = heat * (threads * bundle * 1.5 + core * 5.0 + posts * 2.4 + bundle * 0.16);
-    float3 dim = float3(SlWarm.r, SlWarm.g * 0.45, SlWarm.b);
-    return lerp(dim, SlWarm, saturate(power * 1.4)) * power + float3(0.7, 0.6, 0.42) * max(power - 0.7, 0.0) * 0.8;
+        // Red where it's faint, through amber to pale gold where it's hot.
+        float power = heat * (threads * bundle * 1.5 + core * 5.0 + posts * 2.4 + bundle * 0.16);
+        float3 dim = float3(SlWarm.r, SlWarm.g * 0.45, SlWarm.b);
+        light = lerp(dim, SlWarm, saturate(power * 1.4)) * power + float3(0.7, 0.6, 0.42) * max(power - 0.7, 0.0) * 0.8;
+    }
+
+    return light;
 }
 
 // Everything on one sheet: the light it gives (rgb) and how much it hides (a). at.x along the hall, at.y across.
