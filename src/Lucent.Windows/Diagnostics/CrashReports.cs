@@ -11,6 +11,9 @@ namespace Lucent;
 /// </summary>
 public static class CrashReports
 {
+    // Windows writes its own entry about a crash a moment after .NET's, once it has finished looking at it.
+    private static readonly TimeSpan SameCrash = TimeSpan.FromMinutes(1);
+
     public static void Start() => CrashReporter.Start(new CrashReportHost
     {
         Platform = "Windows",
@@ -23,7 +26,8 @@ public static class CrashReports
 
     /// <summary>
     /// Windows Error Reporting's "Application Error" (1000) entries for Lucent.exe: the faulting module and
-    /// exception code. And .NET's own (1026), for what can't be caught, like a stack overflow.
+    /// exception code. And .NET's own (1026), for what can't be caught, like a stack overflow. A crash in
+    /// native code gets both, .NET's first, and they become one report: only Windows's says which module it was.
     /// </summary>
     private static IEnumerable<CrashReport> FindSystemCrashes(DateTime since)
     {
@@ -34,16 +38,26 @@ public static class CrashReports
                 "*[System[(Provider[@Name='Application Error'] and EventID=1000 or Provider[@Name='.NET Runtime'] and EventID=1026)" +
                 $" and TimeCreated[@SystemTime>='{since.ToUniversalTime():yyyy-MM-ddTHH:mm:ss.fffZ}']]]");
             using var reader = new EventLogReader(query);
+            CrashReport? fromDotNet = null;
             for (var record = reader.ReadEvent(); record is not null && reports.Count < 10; record = reader.ReadEvent())
             {
                 using (record)
                 {
                     var report = record.Id == 1000 ? FromApplicationError(record) : FromDotNetRuntime(record);
-                    if (report is not null)
+                    if (report is null)
                     {
-                        report.Time = record.TimeCreated?.ToUniversalTime() ?? DateTime.UtcNow;
-                        reports.Add(report);
+                        continue;
                     }
+
+                    report.Time = record.TimeCreated?.ToUniversalTime() ?? DateTime.UtcNow;
+                    if (record.Id == 1000 && fromDotNet is not null && report.Time - fromDotNet.Time < SameCrash)
+                    {
+                        report.SystemLog = fromDotNet.SystemLog;
+                        reports.Remove(fromDotNet);
+                    }
+
+                    fromDotNet = record.Id == 1000 ? null : report;
+                    reports.Add(report);
                 }
             }
         }
@@ -57,7 +71,8 @@ public static class CrashReports
 
     private static CrashReport? FromApplicationError(EventRecord record)
     {
-        // Faulting application name, version, time stamp; module name, version, time stamp; exception code; offset.
+        // Faulting application name, version, time stamp; module name, version, time stamp; exception code;
+        // offset; process id; process start time.
         var values = record.Properties.Select(property => property.Value?.ToString() ?? string.Empty).ToList();
         if (values.Count < 8 || !values[0].Equals("Lucent.exe", StringComparison.OrdinalIgnoreCase))
         {
@@ -70,7 +85,7 @@ public static class CrashReports
         {
             Kind = "Native crash",
             Version = values[1],
-            Uptime = values.Count > 8 && record.TimeCreated is { } crashed ? SecondsRunning(values[8], crashed) : 0,
+            Uptime = values.Count > 9 && record.TimeCreated is { } crashed ? SecondsRunning(record.Properties[9].Value, crashed) : 0,
             Exceptions =
             {
                 new CrashException
@@ -114,13 +129,24 @@ public static class CrashReports
     }
 
     /// <summary>
-    /// How long Lucent had run when it crashed, from the event's "Faulting process start time" (a Windows
-    /// file time, in hex), or 0 when that can't be read.
+    /// How long Lucent had run when it crashed, from the event's "Faulting application start time" (a Windows
+    /// file time: hex text, or a number on newer versions of Windows), or 0 when that can't be read.
     /// </summary>
-    private static double SecondsRunning(string startTime, DateTime crashed)
+    private static double SecondsRunning(object? startTime, DateTime crashed)
     {
-        var hex = startTime.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? startTime[2..] : startTime;
-        if (!long.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var fileTime) || fileTime <= 0)
+        long fileTime;
+        if (startTime is ulong number)
+        {
+            fileTime = (long)number;
+        }
+        else
+        {
+            var text = startTime?.ToString() ?? string.Empty;
+            var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text[2..] : text;
+            _ = long.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out fileTime);
+        }
+
+        if (fileTime <= 0)
         {
             return 0;
         }
