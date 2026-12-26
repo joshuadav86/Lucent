@@ -665,6 +665,8 @@ public sealed class AppSettings
         ["Lens Garden"] = "Spinel",
         ["Aether Flow"] = "Gulf Stream",
         ["Meteor Shower"] = "Undertow",
+        ["DNA Helix"] = "Collider",
+        ["Lyapunov Space"] = "Vortex Street",
         ["Bead Curtain"] = "Chrome Taffy",
         ["Motion Blur"] = "Arcology",
         ["Rainy Window"] = "Polar Night",
