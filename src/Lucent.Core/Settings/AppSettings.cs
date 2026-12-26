@@ -664,6 +664,7 @@ public sealed class AppSettings
         ["Cardioid Loom"] = "Lidar Street",
         ["Lens Garden"] = "Spinel",
         ["Aether Flow"] = "Gulf Stream",
+        ["Meteor Shower"] = "Undertow",
         ["Bead Curtain"] = "Chrome Taffy",
         ["Motion Blur"] = "Arcology",
         ["Rainy Window"] = "Polar Night",
