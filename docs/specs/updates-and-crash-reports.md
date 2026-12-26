@@ -30,7 +30,7 @@ The Options button opens a pre-filled GitHub issue (`bug_report.yml`) in the bro
 
 ## Windows
 
-Crash reports read the Application event log (1000/1026). Installs per user with no admin rights; not yet code-signed (SmartScreen warns).
+Crash reports read the Application event log (1000/1026). A crash in native code (a graphics driver, libVLC) is in there twice, .NET's 1026 and then Windows's 1000; they go out as one report, led by 1000, the only one that names the module. Installs per user with no admin rights; not yet code-signed (SmartScreen warns).
 
 ## Mac
 
